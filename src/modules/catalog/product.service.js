@@ -623,9 +623,11 @@ async function attachStocks(products, actor, locationId) {
   })
 }
 
-export async function listProducts(actor, query = {}, { parentsOnly = false } = {}) {
+export async function listProducts(actor, query = {}, { parentsOnly = false, numbers = null } = {}) {
   const where = { store_id: actor.store_id }
   if (parentsOnly) where.parent_product_id = null
+  // numbers: only these products (their product numbers; ?ids= of the POS list).
+  if (numbers) where.product_number = { [Op.in]: numbers }
   // category_id: the category's UUID or its category_number.
   const categoryRef = query.categoryId || query.category_id
   if (categoryRef) {

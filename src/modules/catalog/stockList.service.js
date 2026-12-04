@@ -109,6 +109,17 @@ export async function listStockRows(scope, query = {}) {
     productWhere[Op.or] = [{ id: product.id }, { parent_product_id: product.id }]
   }
 
+  // product_numbers (?ids= of GET /products/stock): those products — each itself or all its variants.
+  if (scope.product_numbers?.length) {
+    const parents = await Product.findAll({
+      where: { store_id: scope.store_id, parent_product_id: null, product_number: { [Op.in]: scope.product_numbers } },
+      attributes: ["id"],
+    })
+    if (!parents.length) return { rows: [], total: 0 }
+    const parentIds = parents.map((row) => row.id)
+    productWhere[Op.and] = [{ [Op.or]: [{ id: { [Op.in]: parentIds } }, { parent_product_id: { [Op.in]: parentIds } }] }]
+  }
+
   const stocks = await ProductStock.findAll({
     where,
     include: [{ model: Product, where: productWhere, include: [{ model: Product, as: "parent", attributes: ["id", "product_number", "title", "sku", "barcode", "featured_image", "images", "created_at"] }] }],

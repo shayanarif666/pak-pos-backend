@@ -12,7 +12,8 @@
  * docs (realtimeDocs.js), and tell the Kotlin side (its SyncEngine `when (type)`).
  * A till that gets a type it does not know does a full sync, so a new type never breaks old tills.
  *
- * ids:   what the numbers in ids are.
+ * ids:   what the numbers in ids are. The lists the till refreshes take them back as ?ids=5,7,9
+ *        (GET /products, /products/stock, /categories, /customers, /suppliers, /staff, /orders).
  * scope: "store" = every till of the store; "location" = the tills of that location only.
  */
 export const EVENTS = {
@@ -20,13 +21,13 @@ export const EVENTS = {
     scope: "store",
     ids: "product numbers (a variant's change names its product)",
     actions: ["created", "updated", "deleted"],
-    pos: "GET /products/:id for each id and replace that product (with its variants); deleted → hide it. (A ?ids= list filter comes with Phase 2.)",
+    pos: "GET /products?ids=… (one call for every id) and replace those products with their variants; an id missing from the reply (deleted / not sold here) → hide it",
   },
   "stock.changed": {
     scope: "location",
     ids: "product numbers (a variant's stock names its product)",
     actions: ["updated"],
-    pos: "GET /products/:id (its stocks) or GET /product-stocks?locationId= and replace the qty of those products",
+    pos: "GET /products/stock?ids=… (every stock row of those products and their variants) and replace their qty",
   },
   "discounts.changed": {
     scope: "store",
@@ -40,7 +41,7 @@ export const EVENTS = {
     scope: "store",
     ids: "category numbers",
     actions: ["created", "updated", "deleted"],
-    pos: "GET /categories/:id for each id (deleted → hide it); its products' category discount may have changed too",
+    pos: "GET /categories?ids=… (an id missing from the reply → hide it); its products' category discount may have changed too",
   },
   "taxes.changed": {
     scope: "store",
@@ -58,13 +59,13 @@ export const EVENTS = {
     scope: "store",
     ids: "customer numbers (a sale / refund / payment on udhaar changes the balance too)",
     actions: ["created", "updated", "deleted"],
-    pos: "GET /customers/:id for each id",
+    pos: "GET /customers?ids=…",
   },
   "suppliers.changed": {
     scope: "store",
     ids: "supplier numbers",
     actions: ["created", "updated", "deleted"],
-    pos: "GET /suppliers/:id for each id",
+    pos: "GET /suppliers?ids=…",
   },
   "locations.changed": {
     scope: "store",
@@ -82,7 +83,7 @@ export const EVENTS = {
     scope: "location",
     ids: "order numbers (a sale, a payment, a void / cancel, a refund's figures on the order)",
     actions: ["created", "updated", "deleted"],
-    pos: "Sales history open: GET /orders/:id for each id (or reload the list); otherwise nothing",
+    pos: "Sales history open: GET /orders?ids=…; otherwise nothing",
   },
   "refunds.changed": {
     scope: "location",
@@ -113,7 +114,7 @@ export const EVENTS = {
     scope: "store",
     ids: "staff (user) numbers: created, edited (name, PIN, role, location, password), deactivated, deleted",
     actions: ["created", "updated", "deleted"],
-    pos: "GET /staff again (the PIN list for offline sign-in). The signed-in staff member deactivated / deleted → finish the sale on screen, then sign out",
+    pos: "GET /staff?ids=… (the PIN list for offline sign-in; an id missing from the reply = deleted → remove it). The signed-in staff member deactivated / deleted → finish the sale on screen, then sign out",
   },
   "devices.changed": {
     scope: "store",

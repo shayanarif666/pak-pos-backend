@@ -195,9 +195,11 @@ export const patchWeight = asyncHandler(async (req, res) => {
 /** GET /products/stock: the stock of every product / variant at every location, lots inside (see stockList.service.js). */
 export const listStock = asyncHandler(async (req, res) => {
   const scope = await posHistory.scopeOf(req)
-  const { page, limit, offset } = posHistory.pageOf(req.query)
+  // ids: only these products' stock (product numbers) — every row of them on one page.
+  const numbers = posHistory.idsParam(req.query)
   // locations (store admin: a list), from / to (the product's created date) go with the scope.
-  const { rows, total } = await listStockRows({ ...scope, location_ids: await posHistory.locationIdsOf(scope, req.query), window: posHistory.dateWindow(req.query) }, req.query)
+  const { rows, total } = await listStockRows({ ...scope, product_numbers: numbers, location_ids: await posHistory.locationIdsOf(scope, req.query), window: posHistory.dateWindow(req.query) }, req.query)
+  const { page, limit, offset } = numbers ? { page: 1, limit: Math.max(1, total), offset: 0 } : posHistory.pageOf(req.query)
   return posHistory.sendPage(res, {
     rows: rows.slice(offset, offset + limit),
     pagination: { page, limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) },

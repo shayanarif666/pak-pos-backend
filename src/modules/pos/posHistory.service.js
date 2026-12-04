@@ -238,6 +238,23 @@ export function pageOf(query) {
   return { page, limit, offset: (page - 1) * limit }
 }
 
+// ---- ?ids=5,7,9: only these rows (real-time sync: the till refreshes what an event named) ----
+const MAX_IDS = 200
+
+/** The ids of ?ids= (the rows' short numbers), or null when not sent. */
+export function idsParam(query) {
+  const refs = listOf(query, "ids")
+  if (!refs.length) return null
+  if (refs.some((ref) => !isNumber(ref))) throw new AppError("ids must be numbers: ids=5,7,9", 400)
+  if (refs.length > MAX_IDS) throw new AppError(`ids takes at most ${MAX_IDS} numbers`, 400)
+  return refs.map(Number)
+}
+
+/** With ids every matching row is on one page (page / limit are not used). */
+export function pageFor(query, ids) {
+  return ids ? { page: 1, limit: Math.max(1, ids.length), offset: 0 } : pageOf(query)
+}
+
 function paged(rows, total, { page, limit }) {
   return { rows, pagination: { page, limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) } }
 }
@@ -375,7 +392,8 @@ export async function cashMovementOne(req) {
 // ---- 2. Categories ----
 export async function categories(req) {
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  const ids = idsParam(req.query)
+  const pageInfo = pageFor(req.query, ids)
   // locations: a list (store admin only) — the categories sold at any of those locations; isActive: true |
   // false | not sent (every one); q: a text in the name, slug or description.
   const wanted = scope.role === "store_admin" ? listOf(req.query, "locations", "location_ids", "locationIds") : []
@@ -388,6 +406,7 @@ export async function categories(req) {
     .filter((row) => active === undefined || Boolean(row.is_active) === active)
     .filter((row) => !wantedIds.length || row.location_scope === "all" || (row.location_ids || []).some((id) => wantedIds.includes(id)))
     .filter((row) => !text || [row.name, row.slug, row.description].some((value) => String(value || "").toLowerCase().includes(text)))
+    .filter((row) => !ids || ids.includes(row.category_number))
   const { items, total } = slicePage(listed, pageInfo)
   return paged(await posCategories(items), total, pageInfo)
 }
@@ -399,7 +418,9 @@ export async function categories(req) {
 export async function products(req) {
   // Every detail of the product, its variants inside, without any stock (that is GET /products/stock).
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  // ids: only these products (product numbers), read straight from the database.
+  const numbers = idsParam(req.query)
+  const pageInfo = pageFor(req.query, numbers)
   // The categories are filtered below (a list), q is searched by listProducts.
   const query = { ...req.query }
   delete query.categoryId
@@ -411,12 +432,12 @@ export async function products(req) {
     const found = new Map()
     for (const ref of wanted) {
       const locationId = await idOf(Location, "location_id_int", scope.store_id, ref, "Location")
-      for (const row of await listProducts(scope, { ...query, location_id: locationId }, { parentsOnly: true })) found.set(row.id, row)
+      for (const row of await listProducts(scope, { ...query, location_id: locationId }, { parentsOnly: true, numbers })) found.set(row.id, row)
     }
     listed = [...found.values()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
   } else {
     query.location_id = scope.location_id
-    listed = await listProducts(scope, query, { parentsOnly: true })
+    listed = await listProducts(scope, query, { parentsOnly: true, numbers })
   }
   listed = listed.filter(inWindow(req.query, (row) => row.created_at))
 
@@ -459,7 +480,8 @@ const ORDER_STATUS = {
 
 export async function orders(req) {
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  const ids = idsParam(req.query)
+  const pageInfo = pageFor(req.query, ids)
   // locations: a list of location numbers (store admin); else the one location of the scope.
   const where = { store_id: scope.store_id, ...(await locationWhere(scope, req.query)), ...dateRange(req.query, "placed_at") }
   const status = queryRef(req.query, "status")
@@ -473,6 +495,7 @@ export async function orders(req) {
   if (batchId) where.register_session_id = batchId
   const custom = queryRef(req.query, "is_custom")
   if (custom != null) where.is_custom = custom === "true" || custom === "1"
+  if (ids) where.order_number = { [Op.in]: ids }
   const { rows, count } = await Order.findAndCountAll({
     where,
     attributes: ["id"],
@@ -702,7 +725,8 @@ export async function offers(req) {
 // ---- 10. Suppliers ----
 export async function suppliers(req) {
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  const ids = idsParam(req.query)
+  const pageInfo = pageFor(req.query, ids)
   // locations: a list (store admin only) — the suppliers that serve any of those locations; isActive: true | false |
   // not sent (every one); q: a text in the name, email, phone, address or payment terms.
   const wanted = scope.role === "store_admin" ? listOf(req.query, "locations", "location_ids", "locationIds") : []
@@ -715,6 +739,7 @@ export async function suppliers(req) {
     .filter((row) => active === undefined || Boolean(row.is_active) === active)
     .filter((row) => !wantedIds.length || row.location_scope === "all" || (row.location_ids || []).some((id) => wantedIds.includes(id)))
     .filter((row) => !text || [row.name, row.email, row.phone, row.address, row.payment_terms].some((value) => String(value || "").toLowerCase().includes(text)))
+    .filter((row) => !ids || ids.includes(row.supplier_number))
   const { items, total } = slicePage(all, pageInfo)
   return paged(items.map(posSupplier), total, pageInfo)
 }
@@ -723,7 +748,8 @@ export async function suppliers(req) {
 // A customer with no location belongs to every location; one with a location shows there only.
 export async function customers(req) {
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  const ids = idsParam(req.query)
+  const pageInfo = pageFor(req.query, ids)
   // Dates: from / to only (the created date).
   const where = { store_id: scope.store_id, ...dateRange({ from: req.query.from, to: req.query.to }, "created_at") }
   if (scope.location_id) where[Op.and] = [{ [Op.or]: [{ location_id: scope.location_id }, { location_id: null }] }]
@@ -732,6 +758,7 @@ export async function customers(req) {
     const like = `%${search}%`
     where[Op.or] = [{ name: { [Op.like]: like } }, { phone: { [Op.like]: like } }, { email: { [Op.like]: like } }]
   }
+  if (ids) where.customer_number = { [Op.in]: ids }
   const { rows, count } = await Customer.findAndCountAll({
     where,
     include: [{ model: Location, attributes: ["id", "name", "location_id_int"] }],
@@ -838,7 +865,8 @@ export async function currentBatch(req) {
 // ---- 14. Staff (managers and cashiers, with whether they are clocked in) ----
 export async function staff(req) {
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  const ids = idsParam(req.query)
+  const pageInfo = pageFor(req.query, ids)
   const where = { store_id: scope.store_id, role: { [Op.in]: ["manager", "cashier"] }, deleted_at: null, ...(await locationWhere(scope, req.query)), ...dateRange(req.query, "created_at") }
   // roles: manager and / or cashier (a list); isActive: true | false, not sent = every staff member.
   const roles = rolesOf(req.query, ["manager", "cashier"])
@@ -851,6 +879,7 @@ export async function staff(req) {
     const like = `%${text}%`
     where[Op.or] = [{ name: { [Op.like]: like } }, { email: { [Op.like]: like } }, { phone: { [Op.like]: like } }, ...(isNumber(text) ? [{ user_number: Number(text) }] : [])]
   }
+  if (ids) where.user_number = { [Op.in]: ids }
   const { rows, count } = await User.findAndCountAll({
     where,
     order: [["user_number", "ASC"]],
