@@ -1,5 +1,6 @@
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { BulkDiscount, BulkDiscountTier } from "./bulkDiscount.model.js"
 import { Product } from "../catalog/product.model.js"
 import { resolveSellable } from "./discountTargets.js"
@@ -84,6 +85,7 @@ export async function createBulk(store, input, actor) {
     await setTiers(row.id, tiers, transaction)
     return row
   })
+  await publish({ storeId: store.id, type: "discounts.changed", action: "created", data: { kind: "bulk" }, ids: [created.bulk_number] })
   return publicBulk(await getBulk(store.id, created.id))
 }
 
@@ -101,6 +103,7 @@ export async function updateBulk(storeId, id, patch) {
     if (tiers) await setTiers(row.id, tiers, transaction)
     await row.update(fields, { transaction })
   })
+  await publish({ storeId, type: "discounts.changed", data: { kind: "bulk" }, ids: [row.bulk_number] })
   return publicBulk(await getBulk(storeId, id))
 }
 
@@ -109,6 +112,7 @@ export async function deleteBulk(storeId, id) {
   const row = await getBulk(storeId, id)
   const view = publicBulk(row)
   await row.destroy()
+  await publish({ storeId, type: "discounts.changed", action: "deleted", data: { kind: "bulk" }, ids: [row.bulk_number] })
   const gone = await BulkDiscount.findOne({ where: { id: row.id }, paranoid: false, attributes: ["deleted_at"] })
   return { ...view, deleted_at: gone?.deleted_at || new Date() }
 }

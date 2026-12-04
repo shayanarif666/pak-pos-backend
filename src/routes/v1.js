@@ -32,6 +32,7 @@ import couponRoutes from "../modules/coupons/coupon.routes.js"
 import registerSessionRoutes from "../modules/pos/registerSession.routes.js"
 import staffSessionRoutes from "../modules/pos/staffSession.routes.js"
 import cashMovementRoutes from "../modules/pos/cashMovement.routes.js"
+import syncRoutes from "../modules/sync/sync.routes.js"
 import {
   approvalOverrideRoutes,
   approvalRequestRoutes,
@@ -90,6 +91,8 @@ router.use("/batches", registerSessionRoutes)
 router.use("/staff-sessions", staffSessionRoutes)
 // Pay In / Pay Out: cash put into or taken out of a till's drawer.
 router.use("/cash-movements", cashMovementRoutes)
+// Real-time sync: GET /sync/events?after=<seq> (the changes a till catches up on).
+router.use("/sync", syncRoutes)
 router.use("/approval-requests", approvalRequestRoutes)
 router.use("/approvals", approvalOverrideRoutes)
 router.use("/orders", orderRoutes)

@@ -36,6 +36,7 @@ import { toItemQty } from "../../shared/utils/stockUnit.util.js"
 import { applyStockDelta, loadLocation } from "./productStock.service.js"
 import { ownDiscountOf } from "./variantDiscount.js"
 import { freeBarcode } from "../../shared/utils/barcode.util.js"
+import { publish } from "../../realtime/publish.js"
 import { storeTaxMatcher } from "../taxes/tax.service.js"
 import {
   BRANCH_ROLES,
@@ -984,6 +985,8 @@ export async function createProduct(store, input, actor = null) {
         })
       }
     }
+    // Real-time sync: a new product (a new variant = its product changed).
+    await publish({ storeId: store.id, type: "products.changed", action: fields.parent_product_id ? "updated" : "created", productIds: [id] })
     if (fields.parent_product_id) return publicProduct(await getProduct(store.id, id))
     const [view] = await attachStocks([await getProduct(store.id, id)], actor)
     return {
@@ -1223,6 +1226,7 @@ export async function updateProduct(storeId, id, input, actor = null) {
       })
     }
   }
+  await publish({ storeId, type: "products.changed", productIds: [product.id] })
   const [view] = await attachStocks([await getProduct(storeId, product.id)], actor)
   return warnings.length ? { ...view, stock_warnings: warnings } : view
 }
@@ -1250,6 +1254,7 @@ export async function getProductImage(storeId, ref) {
 export async function setProductImage(storeId, ref, url) {
   const product = await getProductByRef(storeId, ref)
   await product.update({ featured_image: url, images: url ? [{ url }] : [] })
+  await publish({ storeId, type: "products.changed", productIds: [product.id] })
   return imageView(product)
 }
 
@@ -1287,6 +1292,7 @@ const variantImageView = (product, variant) => ({
 export async function setVariantImage(storeId, productRef, variantRef, url) {
   const { product, variant } = await getVariantByRef(storeId, productRef, variantRef)
   await variant.update({ featured_image: url, images: url ? [{ url }] : [] })
+  await publish({ storeId, type: "products.changed", productIds: [product.id] })
   return variantImageView(product, variant)
 }
 
@@ -1299,6 +1305,8 @@ export async function setVariantImage(storeId, productRef, variantRef, url) {
 export async function deleteVariant(storeId, productRef, variantRef) {
   const { product, variant } = await getVariantByRef(storeId, productRef, variantRef)
   await variant.update({ deleted_at: new Date(), is_active: false, is_pos_visible: false, is_published: false })
+  // The product lost a variant: the product changed (not deleted).
+  await publish({ storeId, type: "products.changed", productIds: [product.id] })
   return publicProduct(await getProduct(storeId, product.id))
 }
 
@@ -1309,6 +1317,7 @@ export async function deleteProduct(storeId, id) {
   if (product.has_variants) {
     await Product.update({ is_active: false }, { where: { store_id: storeId, parent_product_id: product.id, deleted_at: null } })
   }
+  await publish({ storeId, type: "products.changed", action: "deleted", productIds: [product.id] })
   return publicProduct(await getProduct(storeId, product.id))
 }
 
@@ -1339,6 +1348,7 @@ export async function patchWeight(storeId, id, fields) {
   const product = await getProduct(storeId, id)
   assertPackRules({ is_weight_based: fields.is_weight_based }, product)
   await product.update({ is_weight_based: fields.is_weight_based })
+  await publish({ storeId, type: "products.changed", productIds: [product.id] })
   return publicProduct(await getProduct(storeId, id))
 }
 
@@ -1437,6 +1447,7 @@ export async function replaceBulkTiers(storeId, productId, tiers) {
     }
     await product.update({ has_bulk_discount: tiers.length > 0 }, { transaction })
   })
+  await publish({ storeId, type: "products.changed", productIds: [product.id] })
   return listBulkTiers(storeId, productId)
 }
 

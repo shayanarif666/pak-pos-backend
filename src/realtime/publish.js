@@ -1,0 +1,130 @@
+/*
+ * publish(): tell the tills that something changed. Called by a service right where it makes the
+ * change. Inside a transaction (passed, or the one CLS carries) the event waits for the commit, so
+ * a rolled back change never sends one, and several changes of one transaction (a sale of 10
+ * products) become one event. Without a transaction it is saved at once.
+ *
+ * Saving: the store's next seq (counters, "sync_event:<storeId>") and the row in one small
+ * transaction of its own. The counter row stays locked until that commit, so events become visible
+ * in seq order and a till reading ?after= can never skip one that commits late.
+ *
+ * A failure here is logged and never fails the change itself: a till that misses an event still
+ * catches up on its next full sync. (Phase 3: the saved event also goes out on the socket.)
+ */
+import { Op, Sequelize } from "sequelize"
+import { sequelize } from "../db/sequelize.js"
+import { logger } from "../config/logger.js"
+import { getNextSequence } from "../shared/utils/counter.util.js"
+import { SyncEvent } from "../modules/sync/syncEvent.model.js"
+import { Product } from "../modules/catalog/product.model.js"
+import { Location } from "../modules/locations/location.model.js"
+import { PosDevice } from "../modules/pos/posDevice.model.js"
+import { assertEvent, MAX_EVENT_IDS } from "./events.js"
+import { currentOrigin } from "./requestContext.js"
+
+const PENDING = Symbol("syncEvents")
+// Outside any transaction CLS may still carry: queries here pass transaction: null on purpose.
+const OWN = { transaction: null }
+
+/**
+ * event: {
+ *   storeId (UUID), type (events.js), action = "updated" | "created" | "deleted",
+ *   locationId (UUID; null = the whole store), data (small JSON, e.g. { kind: "bulk" }),
+ *   ids (numbers, sent as they are) and / or productIds (product or variant UUIDs → product numbers),
+ * }
+ * options.transaction: the transaction making the change; left out = the one CLS carries, if any.
+ */
+export async function publish(event, { transaction } = {}) {
+  try {
+    const action = event.action || "updated"
+    assertEvent(event.type, action)
+    if (!event.storeId) throw new Error(`Sync event ${event.type} without storeId`)
+    const origin = currentOrigin()
+    const entry = {
+      storeId: event.storeId,
+      type: event.type,
+      action,
+      locationId: event.locationId || null,
+      data: event.data || null,
+      ids: new Set((event.ids || []).filter((id) => id != null).map(Number)),
+      productIds: new Set((event.productIds || []).filter(Boolean)),
+      originDeviceId: event.originDeviceId !== undefined ? event.originDeviceId : origin.deviceId,
+      actorId: event.actorId !== undefined ? event.actorId : origin.actorId,
+    }
+    let tx = transaction !== undefined ? transaction : Sequelize._cls?.get("transaction")
+    while (tx?.parent) tx = tx.parent // a savepoint: the real commit is its parent's
+    if (tx && !tx.finished) {
+      queue(tx, entry)
+      return null
+    }
+    return await saveEvent(entry)
+  } catch (err) {
+    logger.error(`Sync event ${event?.type} not published: ${err.message}`)
+    return null
+  }
+}
+
+function queue(tx, entry) {
+  let pending = tx[PENDING]
+  if (!pending) {
+    pending = tx[PENDING] = new Map()
+    tx.afterCommit(async () => {
+      for (const one of pending.values()) {
+        try {
+          await saveEvent(one)
+        } catch (err) {
+          logger.error(`Sync event ${one.type} not published: ${err.message}`)
+        }
+      }
+    })
+  }
+  const key = [entry.storeId, entry.type, entry.action, entry.locationId, entry.originDeviceId, JSON.stringify(entry.data)].join("|")
+  const same = pending.get(key)
+  if (!same) return pending.set(key, entry)
+  for (const id of entry.ids) same.ids.add(id)
+  for (const id of entry.productIds) same.productIds.add(id)
+}
+
+/** Product / variant UUIDs → their product numbers (a variant → its product's). */
+async function productNumbers(uuids) {
+  if (!uuids.length) return []
+  const rows = await Product.findAll({ where: { id: { [Op.in]: uuids } }, attributes: ["id", "product_number", "parent_product_id"], ...OWN })
+  const numbers = rows.filter((row) => row.product_number != null).map((row) => row.product_number)
+  const parentIds = [...new Set(rows.filter((row) => row.product_number == null && row.parent_product_id).map((row) => row.parent_product_id))]
+  if (parentIds.length) {
+    const parents = await Product.findAll({ where: { id: { [Op.in]: parentIds } }, attributes: ["product_number"], ...OWN })
+    numbers.push(...parents.map((row) => row.product_number).filter((n) => n != null))
+  }
+  return numbers
+}
+
+async function saveEvent(entry) {
+  const named = entry.ids.size + entry.productIds.size
+  const numbers = new Set([...entry.ids, ...(await productNumbers([...entry.productIds]))])
+  // Rows were named but none is left (e.g. removed in the meantime): nothing to tell.
+  if (named && !numbers.size) return null
+  const sorted = [...numbers].sort((a, b) => a - b)
+  const location = entry.locationId ? await Location.findByPk(entry.locationId, { attributes: ["location_id_int"], ...OWN }) : null
+  const device = entry.originDeviceId ? await PosDevice.findByPk(entry.originDeviceId, { attributes: ["device_number"], ...OWN }) : null
+
+  return sequelize.transaction(async (transaction) => {
+    const seq = await getNextSequence(`sync_event:${entry.storeId}`, transaction)
+    return SyncEvent.create(
+      {
+        store_id: entry.storeId,
+        seq,
+        type: entry.type,
+        action: entry.action,
+        location_id: entry.locationId,
+        location_id_int: location?.location_id_int ?? null,
+        // No rows named = the whole type; too many to list = the whole type too.
+        ids: !named || sorted.length > MAX_EVENT_IDS ? null : sorted,
+        data: entry.data,
+        origin_device_id: entry.originDeviceId,
+        origin_device_number: device?.device_number ?? null,
+        actor_id: entry.actorId,
+      },
+      { transaction }
+    )
+  })
+}

@@ -1,6 +1,7 @@
 import { Op } from "sequelize"
 import { copyVisibility } from "../../db/channelVisibility.js"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { ProductStock } from "./productStock.model.js"
 import { Product } from "./product.model.js"
 import { Location } from "../locations/location.model.js"
@@ -213,6 +214,9 @@ export async function applyStockDelta(
     }
   }
 
+  // Real-time sync: sent once the transaction commits, one event for every product it touched here.
+  await publish({ storeId, type: "stock.changed", locationId: location.id, productIds: [productId] }, { transaction })
+
   // movement = the first one (movements has them all).
   return { stock: row, movement: movements[0] || null, movements, qty: newQty, lots }
 }
@@ -417,6 +421,8 @@ async function deleteLot(actor, ref, { reason_note, productId, locationRef } = {
         )
       : null
     await lot.update({ deleted_at: new Date() }, { transaction })
+    // An empty lot leaves the lists too (no stock change went through applyStockDelta for it).
+    await publish({ storeId: lot.store_id, type: "stock.changed", locationId: lot.location_id, productIds: [lot.product_id] }, { transaction })
     const stock = await ProductStock.findOne({ where: { location_id: lot.location_id, product_id: lot.product_id }, transaction })
     return { movementId: result?.movement?.id || null, stockId: stock?.id || null, lotId: lot.id }
   })

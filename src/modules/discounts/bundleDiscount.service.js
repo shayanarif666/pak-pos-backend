@@ -1,5 +1,6 @@
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { BundleDiscount } from "./bundleDiscount.model.js"
 import { BundleDiscountProduct } from "./bundleDiscountProduct.model.js"
 import { BundleDiscountReward } from "./bundleDiscountReward.model.js"
@@ -102,6 +103,7 @@ export async function createBundle(store, input, actor) {
     await setLines(BundleDiscountReward, row.id, free, transaction)
     return row
   })
+  await publish({ storeId: store.id, type: "discounts.changed", action: "created", data: { kind: "bundle" }, ids: [created.bundle_number] })
   return publicBundle(await getBundle(store.id, created.id))
 }
 
@@ -117,6 +119,7 @@ export async function updateBundle(storeId, id, patch) {
     if (rewards) await setLines(BundleDiscountReward, row.id, await resolveLines(storeId, rewards, "reward.items"), transaction)
     await row.update(fields, { transaction })
   })
+  await publish({ storeId, type: "discounts.changed", data: { kind: "bundle" }, ids: [row.bundle_number] })
   return publicBundle(await getBundle(storeId, id))
 }
 
@@ -125,6 +128,7 @@ export async function deleteBundle(storeId, id) {
   const row = await getBundle(storeId, id)
   const view = publicBundle(row)
   await row.destroy()
+  await publish({ storeId, type: "discounts.changed", action: "deleted", data: { kind: "bundle" }, ids: [row.bundle_number] })
   const gone = await BundleDiscount.findOne({ where: { id: row.id }, paranoid: false, attributes: ["deleted_at"] })
   return { ...view, deleted_at: gone?.deleted_at || new Date() }
 }

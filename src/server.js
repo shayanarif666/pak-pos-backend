@@ -6,6 +6,7 @@ import { ensureSchema } from "./db/ensureSchema.js"
 import { createApp } from "./app.js"
 import { expireOverdueLicenses } from "./modules/stores/license.service.js"
 import { deleteExpiredTrialStores } from "./modules/admin/adminData.service.js"
+import { pruneSyncEvents, SYNC_KEEP_DAYS } from "./modules/sync/sync.service.js"
 
 // TESTING ONLY: 1 minute instead of 1 hour, to verify the sweep fires on Railway. Revert to
 // 60 * 60 * 1000 before going back to normal.
@@ -29,12 +30,25 @@ function scheduleLicenseExpiry() {
   setInterval(run, LICENSE_SWEEP_MS).unref()
 }
 
+// Real-time sync: events older than 14 days go (a till that far behind does a full sync), hourly.
+const SYNC_PRUNE_MS = 60 * 60 * 1000
+
+function scheduleSyncPrune() {
+  const run = () =>
+    pruneSyncEvents()
+      .then((count) => count && logger.info(`Removed ${count} sync event(s) older than ${SYNC_KEEP_DAYS} days`))
+      .catch((err) => logger.error(`Sync event cleanup failed: ${err.message}`))
+  run()
+  setInterval(run, SYNC_PRUNE_MS).unref()
+}
+
 async function start() {
   registerModels()
   await sequelize.authenticate()
   logger.info("MySQL connected")
   await ensureSchema()
   scheduleLicenseExpiry()
+  scheduleSyncPrune()
 
   const app = createApp()
   app.listen(env.PORT, () => {

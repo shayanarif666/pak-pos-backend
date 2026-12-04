@@ -1,0 +1,22 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+
+/*
+ * The request a piece of code is running for, without passing it down through every service:
+ * publish() reads from it who made a change (the staff member) and on which till (the device in a
+ * POS token), so that till can skip its own event. Mounted after the body parsers (they would lose it).
+ */
+const storage = new AsyncLocalStorage()
+
+export function requestContext(req, res, next) {
+  storage.run({ req }, next)
+}
+
+/** The current request's origin: { deviceId (a POS token's device UUID), actorId }, or nulls. */
+export function currentOrigin() {
+  const req = storage.getStore()?.req
+  const auth = req?.auth
+  return {
+    deviceId: auth?.channel === "pos" ? auth.device_id || null : null,
+    actorId: auth?.id || null,
+  }
+}

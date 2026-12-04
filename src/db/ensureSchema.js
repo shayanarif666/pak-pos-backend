@@ -56,6 +56,7 @@ import * as staffSessionClockOutDevice from "./migrations/20261203120000-staff-s
 import * as registerSessionCloseDevice from "./migrations/20261204120000-register-session-close-device.js"
 import * as lineGrossTotal from "./migrations/20261205120000-line-gross-total.js"
 import * as cashMovements from "./migrations/20261206120000-cash-movements.js"
+import * as syncEvents from "./migrations/20261207120000-sync-events.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -169,6 +170,8 @@ const REQUIRED = [
   lineGrossTotal,
   // cash_movements: Pay In / Pay Out of a till's drawer.
   cashMovements,
+  // sync_events: real-time sync, the changes a till catches up on (GET /sync/events).
+  syncEvents,
 ]
 
 export async function ensureSchema() {

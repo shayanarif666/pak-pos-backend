@@ -1,6 +1,7 @@
 import { publicVisibility } from "../../db/channelVisibility.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { StockMovement } from "./stockMovement.model.js"
 import { Store } from "../stores/store.model.js"
 import { Location } from "../locations/location.model.js"
@@ -454,6 +455,7 @@ export async function updateMovement(actor, ref, fields) {
       },
       { transaction }
     )
+    if (diff !== 0) await publish({ storeId: row.store_id, type: "stock.changed", locationId: row.location_id, productIds: [row.product_id] }, { transaction })
     return { movementId: row.id, stockId: stock?.id || null }
   })
 }
@@ -465,6 +467,7 @@ export async function deleteMovement(actor, ref) {
     assertEditable(row, "deleted")
     const stock = await shiftStock(row, -Number(row.qty), transaction)
     await row.destroy({ transaction })
+    await publish({ storeId: row.store_id, type: "stock.changed", locationId: row.location_id, productIds: [row.product_id] }, { transaction })
     return { movementId: row.id, stockId: stock?.id || null }
   })
 }

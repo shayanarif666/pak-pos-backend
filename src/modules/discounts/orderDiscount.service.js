@@ -3,6 +3,7 @@ import { assertDiscountFits, liveFlag } from "./discountParse.js"
 import { nextOrderDiscountNumber } from "../../shared/utils/counter.util.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 
 export function publicOrderDiscount(row) {
   const json = row.toJSON ? row.toJSON() : row
@@ -50,6 +51,7 @@ export async function createOrderDiscount(store, input, actor) {
       { transaction }
     )
   )
+  await publish({ storeId: store.id, type: "discounts.changed", action: "created", data: { kind: "order" }, ids: [row.discount_number] })
   return publicOrderDiscount(row)
 }
 
@@ -57,6 +59,7 @@ export async function updateOrderDiscount(storeId, id, patch) {
   const row = await getOrderDiscount(storeId, id)
   assertDiscountFits(patch.discount_type ?? row.discount_type, patch.discount_value ?? row.discount_value)
   await row.update(patch)
+  await publish({ storeId, type: "discounts.changed", data: { kind: "order" }, ids: [row.discount_number] })
   return publicOrderDiscount(row)
 }
 
@@ -65,6 +68,7 @@ export async function deleteOrderDiscount(storeId, id) {
   const row = await getOrderDiscount(storeId, id)
   const view = publicOrderDiscount(row)
   await row.destroy()
+  await publish({ storeId, type: "discounts.changed", action: "deleted", data: { kind: "order" }, ids: [row.discount_number] })
   const gone = await OrderDiscount.findOne({ where: { id: row.id }, paranoid: false, attributes: ["deleted_at"] })
   return { ...view, deleted_at: gone?.deleted_at || new Date() }
 }

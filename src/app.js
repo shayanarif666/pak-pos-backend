@@ -7,6 +7,7 @@ import apiRoutes from "./routes/index.js"
 import { notFoundMiddleware } from "./shared/middlewares/notFound.middleware.js"
 import { errorMiddleware } from "./shared/middlewares/error.middleware.js"
 import { env } from "./config/env.js"
+import { requestContext } from "./realtime/requestContext.js"
 
 export function createApp() {
   const app = express()
@@ -20,6 +21,8 @@ export function createApp() {
   app.use(compression())
   app.use(express.json())
   app.use(express.urlencoded({ extended: true }))
+  // After the body parsers (they lose it): which request / till a change comes from (realtime/publish.js).
+  app.use(requestContext)
 
   if (env.NODE_ENV !== "production") {
     app.use(morgan("dev"))

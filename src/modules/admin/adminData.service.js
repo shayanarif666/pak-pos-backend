@@ -270,7 +270,9 @@ const KEEP_ON_STORE_CLEAR = new Set([
   "stores", "store_licenses", "billings", "pos_devices", "currencies", "store_themes", "website_content", "store_backups",
 ])
 // Numbering that starts again from 1 (users, locations and devices keep theirs: those rows stay).
-const KEEP_COUNTERS = new Set(["user", "location", "device", "store", "plan"])
+// sync_event keeps counting: the tills' last seq is then behind the deleted events, so their next
+// GET /sync/events answers reset (a full sync) instead of carrying on from a restarted 1, 2, 3.
+const KEEP_COUNTERS = new Set(["user", "location", "device", "store", "plan", "sync_event"])
 
 /**
  * DELETE /admin/stores/:storeId/data — every business row of one store: catalog, stock, sales,
