@@ -24,7 +24,7 @@ function intParam(raw, name, { min = 0, max = Number.MAX_SAFE_INTEGER, fallback 
 }
 
 /** The store's last seq handed out (0 = none yet). */
-async function lastSeqOf(storeId) {
+export async function lastSeqOf(storeId) {
   const row = await Counter.findByPk(`sync_event:${storeId}`, { attributes: ["seq"] })
   return Number(row?.seq || 0)
 }

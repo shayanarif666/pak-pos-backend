@@ -50,6 +50,9 @@ export const env = {
   FRONTEND_URL: process.env.FRONTEND_URL || "http://localhost:3000",
   // Render free plan: the service's own health URL, pinged every 10 min so it never sleeps.
   KEEP_ALIVE_URL: process.env.KEEP_ALIVE_URL || "",
+  // Real-time sync socket: the browser origins allowed to connect (comma separated; "*" = any).
+  // The Kotlin till is not a browser, CORS does not apply to it.
+  SOCKET_CORS_ORIGIN: (process.env.SOCKET_CORS_ORIGIN || "*").split(",").map((origin) => origin.trim()).filter(Boolean),
 }
 
 export const isProduction = env.NODE_ENV === "production"

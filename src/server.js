@@ -1,9 +1,11 @@
+import http from "node:http"
 import { env } from "./config/env.js"
 import { logger } from "./config/logger.js"
 import { sequelize } from "./db/sequelize.js"
 import { registerModels } from "./db/registerModels.js"
 import { ensureSchema } from "./db/ensureSchema.js"
 import { createApp } from "./app.js"
+import { initSocket } from "./realtime/socket.js"
 import { expireOverdueLicenses } from "./modules/stores/license.service.js"
 import { deleteExpiredTrialStores } from "./modules/admin/adminData.service.js"
 import { pruneSyncEvents, SYNC_KEEP_DAYS } from "./modules/sync/sync.service.js"
@@ -51,7 +53,11 @@ async function start() {
   scheduleSyncPrune()
 
   const app = createApp()
-  app.listen(env.PORT, () => {
+  // One HTTP server for the API and the real-time sync socket (/socket.io).
+  const server = http.createServer(app)
+  const origins = env.SOCKET_CORS_ORIGIN
+  initSocket(server, { corsOrigin: origins.length === 1 && origins[0] === "*" ? "*" : origins })
+  server.listen(env.PORT, () => {
     logger.info(`API listening on port ${env.PORT}`)
     scheduleKeepAlive()
   })

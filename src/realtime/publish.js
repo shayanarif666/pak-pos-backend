@@ -9,7 +9,8 @@
  * in seq order and a till reading ?after= can never skip one that commits late.
  *
  * A failure here is logged and never fails the change itself: a till that misses an event still
- * catches up on its next full sync. (Phase 3: the saved event also goes out on the socket.)
+ * catches up on its next full sync. Once saved, the event goes out on the socket (realtime/socket.js)
+ * to the tills that are connected; the others get it from GET /sync/events when they come back.
  */
 import { Op, Sequelize } from "sequelize"
 import { sequelize } from "../db/sequelize.js"
@@ -21,6 +22,7 @@ import { Location } from "../modules/locations/location.model.js"
 import { PosDevice } from "../modules/pos/posDevice.model.js"
 import { assertEvent, MAX_EVENT_IDS } from "./events.js"
 import { currentOrigin } from "./requestContext.js"
+import { emitSyncEvent } from "./socket.js"
 
 const PENDING = Symbol("syncEvents")
 // Outside any transaction CLS may still carry: queries here pass transaction: null on purpose.
@@ -107,7 +109,7 @@ async function saveEvent(entry) {
   const location = entry.locationId ? await Location.findByPk(entry.locationId, { attributes: ["location_id_int"], ...OWN }) : null
   const device = entry.originDeviceId ? await PosDevice.findByPk(entry.originDeviceId, { attributes: ["device_number"], ...OWN }) : null
 
-  return sequelize.transaction(async (transaction) => {
+  const row = await sequelize.transaction(async (transaction) => {
     const seq = await getNextSequence(`sync_event:${entry.storeId}`, transaction)
     return SyncEvent.create(
       {
@@ -127,4 +129,11 @@ async function saveEvent(entry) {
       { transaction }
     )
   })
+  // Saved (committed): now the connected tills hear it.
+  try {
+    emitSyncEvent(row)
+  } catch (err) {
+    logger.error(`Sync event ${row.seq} not sent on the socket: ${err.message}`)
+  }
+  return row
 }

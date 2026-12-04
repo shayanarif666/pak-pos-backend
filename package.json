@@ -33,6 +33,10 @@
     "mysql2": "^3.24.2",
     "nodemailer": "^10.0.0",
     "sequelize": "^6.37.8",
+    "socket.io": "^4.8.4",
     "winston": "^3.19.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }

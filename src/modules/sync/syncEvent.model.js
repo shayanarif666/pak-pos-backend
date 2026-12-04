@@ -18,6 +18,8 @@ export const SyncEvent = sequelize.define(
     origin_device_id: uuidCol(true),
     origin_device_number: { type: DataTypes.INTEGER, allowNull: true },
     actor_id: uuidCol(true),
+    // With milliseconds (DATETIME(3)): the socket message and GET /sync/events give the same "at".
+    created_at: { type: DataTypes.DATE(3), allowNull: false, defaultValue: DataTypes.NOW },
   },
   {
     ...createdOnly,
