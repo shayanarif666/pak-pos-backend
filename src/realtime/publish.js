@@ -71,6 +71,7 @@ function queue(tx, entry) {
   if (!pending) {
     pending = tx[PENDING] = new Map()
     tx.afterCommit(async () => {
+      dropUpdatesOfCreated(pending)
       for (const one of pending.values()) {
         try {
           await saveEvent(one)
@@ -85,6 +86,31 @@ function queue(tx, entry) {
   if (!same) return pending.set(key, entry)
   for (const id of entry.ids) same.ids.add(id)
   for (const id of entry.productIds) same.productIds.add(id)
+}
+
+/**
+ * A row created and then updated in the same transaction (an order saved, then its totals) is one
+ * "created": its ids leave the matching "updated" event, which goes when nothing is left in it.
+ */
+function dropUpdatesOfCreated(pending) {
+  const sameEvent = (entry) => [entry.storeId, entry.type, entry.locationId, entry.originDeviceId, JSON.stringify(entry.data)].join("|")
+  const created = new Map()
+  for (const entry of pending.values()) {
+    if (entry.action === "created") created.set(sameEvent(entry), entry)
+  }
+  for (const [key, entry] of pending) {
+    if (entry.action !== "updated") continue
+    const made = created.get(sameEvent(entry))
+    if (!made) continue
+    // No ids (the whole thing, e.g. store settings): the "created" one already says it.
+    if (!entry.ids.size && !entry.productIds.size) {
+      pending.delete(key)
+      continue
+    }
+    for (const id of made.ids) entry.ids.delete(id)
+    for (const id of made.productIds) entry.productIds.delete(id)
+    if (!entry.ids.size && !entry.productIds.size) pending.delete(key)
+  }
 }
 
 /** Product / variant UUIDs → their product numbers (a variant → its product's). */

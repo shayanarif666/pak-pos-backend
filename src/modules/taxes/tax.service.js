@@ -1,5 +1,6 @@
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { StoreTax, StoreTaxProduct } from "./storeTax.model.js"
 import { Product } from "../catalog/product.model.js"
 import { AppError } from "../../shared/errors/AppError.js"
@@ -143,6 +144,8 @@ export async function updateTax(storeId, ref, fields) {
   await sequelize.transaction(async (transaction) => {
     await tax.update(patch, { transaction })
     if (ids !== undefined) await replaceProducts(tax, ids, transaction)
+    // Only its product list changed (the tax row did not): the hook on the row sends nothing.
+    await publish({ storeId, type: "taxes.changed", ids: [tax.tax_number] }, { transaction })
   })
   return getTaxView(storeId, tax.id)
 }

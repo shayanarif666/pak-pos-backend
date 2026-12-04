@@ -4,7 +4,11 @@
  * ids of the rows; never the data itself. The till fetches those rows again through the normal
  * APIs. ids: null = too many rows to list, the till refreshes everything of that type.
  *
- * Adding an event: add it here, call publish() where the change is made, add it to the endpoint
+ * Products, stock and discounts are published by their services; the Phase 4 events by model hooks
+ * (realtime/modelEvents.js), so every write of those rows (any service, any route) sends one.
+ *
+ * Adding an event: add it here, call publish() where the change is made (or add the model to
+ * modelEvents.js), add it to the endpoint
  * docs (realtimeDocs.js), and tell the Kotlin side (its SyncEngine `when (type)`).
  * A till that gets a type it does not know does a full sync, so a new type never breaks old tills.
  *
@@ -29,6 +33,86 @@ export const EVENTS = {
     ids: "the discount numbers of data.kind (order = /discounts, bulk = /bulk-discounts, bundle = /bundle-discounts)",
     actions: ["created", "updated", "deleted"],
     pos: "GET the list of data.kind again (or GET /order-discounts for everything)",
+  },
+
+  // ---- Phase 4: published by model hooks (realtime/modelEvents.js), every write of the row ----
+  "categories.changed": {
+    scope: "store",
+    ids: "category numbers",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /categories/:id for each id (deleted → hide it); its products' category discount may have changed too",
+  },
+  "taxes.changed": {
+    scope: "store",
+    ids: "tax numbers (GET /taxes)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /taxes again",
+  },
+  "surcharges.changed": {
+    scope: "store",
+    ids: "surcharge numbers (GET /payment-surcharges)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /payment-surcharges again",
+  },
+  "customers.changed": {
+    scope: "store",
+    ids: "customer numbers (a sale / refund / payment on udhaar changes the balance too)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /customers/:id for each id",
+  },
+  "suppliers.changed": {
+    scope: "store",
+    ids: "supplier numbers",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /suppliers/:id for each id",
+  },
+  "locations.changed": {
+    scope: "store",
+    ids: "location numbers",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /locations/lists again",
+  },
+  "store.settings.changed": {
+    scope: "store",
+    ids: "none (ids null); data.part = store (GET /stores/me) | currency (GET /currency) | tax_rates (GET /tax-rates)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET the settings of data.part again",
+  },
+  "orders.changed": {
+    scope: "location",
+    ids: "order numbers (a sale, a payment, a void / cancel, a refund's figures on the order)",
+    actions: ["created", "updated", "deleted"],
+    pos: "Sales history open: GET /orders/:id for each id (or reload the list); otherwise nothing",
+  },
+  "refunds.changed": {
+    scope: "location",
+    ids: "refund numbers",
+    actions: ["created", "updated", "deleted"],
+    pos: "Refund history open: GET /orders/refunds again; otherwise nothing",
+  },
+  "batches.changed": {
+    scope: "location",
+    ids: "batch numbers (opened, closed, edited, deleted, and the totals a sale / refund / cash movement adds)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /batches/current (the till's own batch) or GET /batches/:id; a batch of this till closed elsewhere → back to open-batch screen",
+  },
+  "sessions.changed": {
+    scope: "location",
+    ids: "staff session numbers (clock in / out, edits)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /staff-sessions/:id (who is clocked in)",
+  },
+  "cash_movements.changed": {
+    scope: "location",
+    ids: "cash movement numbers (Pay In / Pay Out)",
+    actions: ["created", "updated", "deleted"],
+    pos: "Cash movements open: GET /cash-movements/:id for each id",
+  },
+  "store.reset": {
+    scope: "store",
+    ids: "none (ids null)",
+    actions: ["updated"],
+    pos: "The store's data was cleared: a full sync (as for reset: true)",
   },
 }
 

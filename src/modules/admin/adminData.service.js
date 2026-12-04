@@ -1,4 +1,5 @@
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 
@@ -346,6 +347,8 @@ export async function clearStoreData(storeRef) {
     } finally {
       await run("SET FOREIGN_KEY_CHECKS = 1")
     }
+    // Real-time sync: the tills do a full sync (sent once this transaction commits).
+    await publish({ storeId, type: "store.reset" }, { transaction })
     return {
       store: { id: store.store_id_int, name: store.name },
       kept: ["store", "store admin", "default location", "plan / license / billing", "POS devices", "settings and look", "backups"],

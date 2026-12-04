@@ -53,6 +53,7 @@ import { Payment } from "../modules/payments/payment.model.js"
 import { Review } from "../modules/reviews/review.model.js"
 import { AuditLog } from "../modules/audit/auditLog.model.js"
 import { Counter } from "../shared/utils/counter.model.js"
+import { registerModelEvents } from "../realtime/modelEvents.js"
 
 let associated = false
 
@@ -274,6 +275,9 @@ export function registerModels() {
   AuditLog.belongsTo(PosDevice, { foreignKey: "device_id" })
 
   void Counter
+
+  // Real-time sync: the model hooks that publish the Phase 4 events.
+  registerModelEvents()
 }
 
 export {
