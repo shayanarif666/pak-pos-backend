@@ -9,7 +9,8 @@
  *   location:<locId>    a manager / cashier of that location, or a store admin who chose it
  *   admin:<storeId>     store admins without a chosen location — every location's events
  *   user:<userId>       one staff member's connections (kickUser)
- *   device:<deviceId>   one till's connections
+ *   device:<deviceId>   one till's connections (kickDevice)
+ *   session:<sid>       the connections of one sign-in (kickSession: that session logged out)
  *
  * Messages to the client:
  *   "hello" { last_seq, location, device }  right after connecting (catch up if last_seq is ahead)
@@ -36,10 +37,11 @@ export function initSocket(httpServer, { corsOrigin = "*" } = {}) {
   })
   io.use(socketAuth)
   io.on("connection", async (socket) => {
-    const { storeId, locationId, userId, deviceId, deviceNumber, role } = socket.data
+    const { storeId, locationId, userId, deviceId, deviceNumber, role, sessionId } = socket.data
     const rooms = [`store:${storeId}`, `user:${userId}`]
     rooms.push(locationId ? `location:${locationId}` : `admin:${storeId}`)
     if (deviceId) rooms.push(`device:${deviceId}`)
+    if (sessionId) rooms.push(`session:${sessionId}`)
     socket.join(rooms)
     logger.debug(`Socket connected: ${role} ${userId}${deviceNumber ? ` on device ${deviceNumber}` : ""} (${io.engine.clientsCount} open)`)
     socket.on("disconnect", (reason) => logger.debug(`Socket closed: ${userId} (${reason})`))
@@ -67,6 +69,13 @@ export function kickUser(userId, reason = "Session has ended") {
   if (!io || !userId) return
   io.to(`user:${userId}`).emit("kicked", { reason })
   io.in(`user:${userId}`).disconnectSockets(true)
+}
+
+/** Closes the connections of one sign-in (that session logged out / revoked). */
+export function kickSession(sessionId, reason = "Signed out") {
+  if (!io || !sessionId) return
+  io.to(`session:${sessionId}`).emit("kicked", { reason })
+  io.in(`session:${sessionId}`).disconnectSockets(true)
 }
 
 /** Closes every connection of one till (device deactivated). */

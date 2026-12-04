@@ -108,6 +108,25 @@ export const EVENTS = {
     actions: ["created", "updated", "deleted"],
     pos: "Cash movements open: GET /cash-movements/:id for each id",
   },
+  // ---- Phase 5: security (model hooks too; the sockets that must stop are closed as well) ----
+  "staff.changed": {
+    scope: "store",
+    ids: "staff (user) numbers: created, edited (name, PIN, role, location, password), deactivated, deleted",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /staff again (the PIN list for offline sign-in). The signed-in staff member deactivated / deleted → finish the sale on screen, then sign out",
+  },
+  "devices.changed": {
+    scope: "store",
+    ids: "device numbers (registered, renamed, moved, switched on / off)",
+    actions: ["created", "updated", "deleted"],
+    pos: "GET /devices/lists again (device pickers). This till's own number switched off → the server also sends kicked: lock the till",
+  },
+  "license.changed": {
+    scope: "store",
+    ids: "none (ids null); data { status, expires_at } of the license that changed",
+    actions: ["created", "updated", "deleted"],
+    pos: "status expired / suspended / revoked → block selling (show why); active / trial / pending again → unblock and GET /licenses/current",
+  },
   "store.reset": {
     scope: "store",
     ids: "none (ids null)",

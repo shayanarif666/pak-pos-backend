@@ -50,6 +50,7 @@ export async function socketAuth(socket, next) {
       locationId,
       deviceId: auth.device_id,
       deviceNumber: device?.device_number ?? null,
+      sessionId: auth.sid,
     }
     next()
   } catch (err) {

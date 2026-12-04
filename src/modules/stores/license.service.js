@@ -1,6 +1,7 @@
 import crypto from "crypto"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
+import { publish } from "../../realtime/publish.js"
 import { StoreLicense } from "./storeLicense.model.js"
 import { Store } from "./store.model.js"
 import { Plan } from "../plans/plan.model.js"
@@ -790,10 +791,20 @@ export async function reactivateLicense(id, actor) {
 
 /** Marks every license whose paid period has ended as expired (runs on a timer). */
 export async function expireOverdueLicenses() {
-  const [result] = await sequelize.query(
-    `UPDATE store_licenses SET status = 'expired', updated_at = NOW()
+  // Which ones first (raw SQL sends no hook): their stores' tills hear license.changed.
+  const [due] = await sequelize.query(
+    `SELECT id, store_id, expires_at FROM store_licenses
      WHERE status IN ('active', 'pending', 'trial') AND expires_at < NOW()`
   )
+  if (!due.length) return 0
+  const [result] = await sequelize.query(
+    `UPDATE store_licenses SET status = 'expired', updated_at = NOW()
+     WHERE id IN (:ids) AND status IN ('active', 'pending', 'trial') AND expires_at < NOW()`,
+    { replacements: { ids: due.map((row) => row.id) } }
+  )
+  for (const row of due) {
+    await publish({ storeId: row.store_id, type: "license.changed", data: { status: "expired", expires_at: new Date(row.expires_at) } })
+  }
   return result?.affectedRows ?? 0
 }
 
