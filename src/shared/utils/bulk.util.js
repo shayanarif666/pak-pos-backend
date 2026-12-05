@@ -1,4 +1,5 @@
 import { AppError } from "../errors/AppError.js"
+import { batchEvents } from "../../realtime/publish.js"
 
 export function extractBulkItems(body) {
   const items = Array.isArray(body) ? body : body?.items
@@ -9,6 +10,11 @@ export function extractBulkItems(body) {
 }
 
 export async function runBulk(items, handler) {
+  // Real-time sync: the items' events go out merged (one per kind), not one per item.
+  return batchEvents(() => runItems(items, handler))
+}
+
+async function runItems(items, handler) {
   const created = []
   const failed = []
   for (let i = 0; i < items.length; i += 1) {

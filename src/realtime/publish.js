@@ -4,6 +4,9 @@
  * a rolled back change never sends one, and several changes of one transaction (a sale of 10
  * products) become one event. Without a transaction it is saved at once.
  *
+ * A bulk request (runBulk → batchEvents) gathers the events of all its items and saves them merged
+ * at the end (and every 2 s while it runs): one event per kind of change instead of one per item.
+ *
  * Saving: the store's next seq (counters, "sync_event:<storeId>") and the row in one small
  * transaction of its own. The counter row stays locked until that commit, so events become visible
  * in seq order and a till reading ?after= can never skip one that commits late.
@@ -12,6 +15,7 @@
  * catches up on its next full sync. Once saved, the event goes out on the socket (realtime/socket.js)
  * to the tills that are connected; the others get it from GET /sync/events when they come back.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
 import { Op, Sequelize } from "sequelize"
 import { sequelize } from "../db/sequelize.js"
 import { logger } from "../config/logger.js"
@@ -25,6 +29,10 @@ import { currentOrigin } from "./requestContext.js"
 import { emitSyncEvent } from "./socket.js"
 
 const PENDING = Symbol("syncEvents")
+// A bulk request (runBulk) saves each item in its own transaction: its events gather here and go
+// as one merged event per kind — at the end, or every BATCH_FLUSH_MS while a long one runs.
+const batchStorage = new AsyncLocalStorage()
+const BATCH_FLUSH_MS = 2000
 // Outside any transaction CLS may still carry: queries here pass transaction: null on purpose.
 const OWN = { transaction: null }
 
@@ -52,11 +60,16 @@ export async function publish(event, { transaction } = {}) {
       productIds: new Set((event.productIds || []).filter(Boolean)),
       originDeviceId: event.originDeviceId !== undefined ? event.originDeviceId : origin.deviceId,
       actorId: event.actorId !== undefined ? event.actorId : origin.actorId,
+      batch: batchStorage.getStore() || null,
     }
     let tx = transaction !== undefined ? transaction : Sequelize._cls?.get("transaction")
     while (tx?.parent) tx = tx.parent // a savepoint: the real commit is its parent's
     if (tx && !tx.finished) {
       queue(tx, entry)
+      return null
+    }
+    if (entry.batch && !entry.batch.closed) {
+      await addToBatch(entry.batch, entry)
       return null
     }
     return await saveEvent(entry)
@@ -73,6 +86,10 @@ function queue(tx, entry) {
     tx.afterCommit(async () => {
       dropUpdatesOfCreated(pending)
       for (const one of pending.values()) {
+        if (one.batch && !one.batch.closed) {
+          await addToBatch(one.batch, one)
+          continue
+        }
         try {
           await saveEvent(one)
         } catch (err) {
@@ -81,11 +98,55 @@ function queue(tx, entry) {
       }
     })
   }
+  merge(pending, entry)
+}
+
+// One event per store / type / action / location / till / data: the ids add up.
+function merge(pending, entry) {
   const key = [entry.storeId, entry.type, entry.action, entry.locationId, entry.originDeviceId, JSON.stringify(entry.data)].join("|")
   const same = pending.get(key)
   if (!same) return pending.set(key, entry)
   for (const id of entry.ids) same.ids.add(id)
   for (const id of entry.productIds) same.productIds.add(id)
+}
+
+/**
+ * Runs fn (a bulk request's loop) with its events gathered: 1000 products repriced = one
+ * products.changed, not 1000. Nested calls join the outer batch.
+ */
+export async function batchEvents(fn) {
+  if (batchStorage.getStore()) return fn()
+  const batch = { pending: new Map(), flushedAt: Date.now(), closed: false, chain: Promise.resolve() }
+  try {
+    return await batchStorage.run(batch, fn)
+  } finally {
+    batch.closed = true
+    await flushBatch(batch)
+  }
+}
+
+async function addToBatch(batch, entry) {
+  merge(batch.pending, entry)
+  // A long bulk request: what it changed so far goes out now (the tills do not wait a minute).
+  if (Date.now() - batch.flushedAt >= BATCH_FLUSH_MS) await flushBatch(batch)
+}
+
+// Saves the gathered events in order; one flush at a time.
+function flushBatch(batch) {
+  batch.chain = batch.chain.then(async () => {
+    const pending = batch.pending
+    batch.pending = new Map()
+    batch.flushedAt = Date.now()
+    dropUpdatesOfCreated(pending)
+    for (const one of pending.values()) {
+      try {
+        await saveEvent(one)
+      } catch (err) {
+        logger.error(`Sync event ${one.type} not published: ${err.message}`)
+      }
+    }
+  })
+  return batch.chain
 }
 
 /**
