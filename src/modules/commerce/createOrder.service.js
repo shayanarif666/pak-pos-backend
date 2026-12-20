@@ -289,9 +289,14 @@ function posPricedLine(item, product, offersById) {
     pack_price: packSize ? salePrice : null,
     quantity: qty,
     unit_price,
-    // A pack line's cost_price is one pack's.
+    // A pack line's cost_price is one pack's. Not sent: a pack line costs its pack cost ÷ pack size
+    // (the product's cost_price is the loose unit's, which can differ).
     cost_price: money(
-      item.cost_price != null ? (packSize ? Number(item.cost_price) / packSize : item.cost_price) : product?.cost_price ?? 0
+      item.cost_price != null
+        ? (packSize ? Number(item.cost_price) / packSize : item.cost_price)
+        : packSize && Number(product?.pack_cost_price) > 0
+          ? Number(product.pack_cost_price) / packSize
+          : product?.cost_price ?? 0
     ),
     discount_amount,
     discount_source: source,
