@@ -37,13 +37,16 @@ export const create = asyncHandler(async (req, res) => {
 
 /** Everything still on the way arrives in full (a manager: what comes to their location). */
 export const complete = asyncHandler(async (req, res) => {
-  const data = await transferService.receiveTransfer(req.storeId, req.params.id, actorOf(req), parseReceive(req.body || {}))
+  // :id = the transfer number (1, 2, 3…) or its UUID.
+  const uuid = await uuidOfNumber(StockTransfer, "transfer_number", req.storeId, req.params.id, "Transfer")
+  const data = await transferService.receiveTransfer(req.storeId, uuid, actorOf(req), parseReceive(req.body || {}))
   return apiResponse(res, 200, "Transfer completed", data)
 })
 
 export const cancel = asyncHandler(async (req, res) => {
   const { to_location_id, products } = parseReceive(req.body || {})
-  const data = await transferService.cancelTransfer(req.storeId, req.params.id, { to_location_id, products }, actorOf(req))
+  const uuid = await uuidOfNumber(StockTransfer, "transfer_number", req.storeId, req.params.id, "Transfer")
+  const data = await transferService.cancelTransfer(req.storeId, uuid, { to_location_id, products }, actorOf(req))
   return apiResponse(res, 200, "Transfer cancelled", data)
 })
 

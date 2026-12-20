@@ -21,8 +21,10 @@ import {
   listCredit,
   patch,
   patchBulk,
+  remove,
 } from "./customer.controller.js"
 import { bulkPatch } from "../../shared/middlewares/bulkPatch.middleware.js"
+import { bulkDelete } from "../../shared/utils/bulkDelete.util.js"
 
 const router = Router()
 
@@ -45,5 +47,8 @@ router.get("/:id/credit", listCredit)
 router.post("/:id/credit", validate(parseCreditEntry), addCredit)
 router.get("/:id", getOne)
 router.patch("/:id", validate(parsePatchCustomer), patch)
+// Soft delete (admin / manager): { items: [{ id }] } for many at once.
+router.delete("/bulk", authorize("store_admin", "manager"), bulkDelete(remove, "Customers Deleted"))
+router.delete("/:id", authorize("store_admin", "manager"), remove)
 
 export default router

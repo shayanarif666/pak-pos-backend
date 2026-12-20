@@ -86,3 +86,9 @@ export const patchBulk = asyncHandler(async (req, res) => {
   const rows = posShape(req) ? data.created.map(posCustomer) : data.created
   return bulkUpdateResponse(res, data, "Customers Updated", rows)
 })
+
+/** DELETE /customers/:id (customer number or UUID) — soft delete. */
+export const remove = asyncHandler(async (req, res) => {
+  const data = await customerService.deleteCustomer(req.storeId, req.params.id)
+  return apiResponse(res, 200, "Customer deleted", data)
+})

@@ -14,9 +14,14 @@ import { nextStockTransferNumber } from "../../shared/utils/counter.util.js"
 
 /*
  * A stock transfer is one shipment from one location to one or more destinations, each getting its
- * own products and qty (one stock_transfer_items row per product per destination). Stock moves when
- * a destination receives its part: the source gives up the qty that left, the destination gets what
- * arrived. The transfer is on_the_way until every line is received or cancelled.
+ * own products and qty (one stock_transfer_items row per product per destination). The source gives
+ * up the qty the moment the transfer is created (it is on the way, no longer on its shelf); the
+ * destination gets what arrived when it receives its part. A line that is cancelled (or a transfer
+ * that is deleted / changed before it arrives) puts its qty back into the source's lots. The transfer
+ * is on_the_way until every line is received or cancelled.
+ *
+ * Lines of transfers made before this (stock_out_at null) still take the stock off the source only
+ * when they are received.
  */
 
 const OPEN = ["pending", "on_the_way"]
@@ -127,12 +132,70 @@ async function available(locationId, productId, transaction) {
   return Number(stock?.qty || 0)
 }
 
+/** Qty per product that the open lines of this transfer already took off `fromId` (it can be used again). */
+function heldBy(row, fromId) {
+  const held = new Map()
+  if (!row || row.from_location_id !== fromId) return held
+  for (const item of row.items || []) {
+    if (!OPEN.includes(item.status) || !item.stock_out_at) continue
+    held.set(item.product_id, (held.get(item.product_id) || 0) + Number(item.qty))
+  }
+  return held
+}
+
+/** The line's qty leaves the source now (FEFO lots); the lots it left from are kept on the line. */
+async function takeFromSource(ctx, line, transaction) {
+  const qty = Number(line.qty)
+  const out = await applyStockDelta(
+    {
+      storeId: ctx.storeId,
+      storeIdInt: ctx.store.store_id_int,
+      location: ctx.from,
+      productId: line.product_id,
+      delta: -qty,
+      movement_type: "transfer_out",
+      reason: "transfer",
+      reason_note: [`Transfer ${ctx.row.transfer_number}: sent`, ctx.row.note].filter(Boolean).join(" — "),
+      staff_id: ctx.actor?.id || null,
+    },
+    { transaction }
+  )
+  const lots = (out.lots || []).map((lot) => ({ ...lot, qty: Math.abs(lot.qty) }))
+  await line.update({ lots: lots.length ? lots : null, stock_out_at: new Date() }, { transaction })
+}
+
+/** A line that took its qty off the source gives it back, into the lots it left from. */
+async function returnToSource(ctx, line, why, transaction) {
+  if (!line.stock_out_at) return
+  const qty = Number(line.qty)
+  await applyStockDelta(
+    {
+      storeId: ctx.storeId,
+      storeIdInt: ctx.store.store_id_int,
+      location: ctx.from,
+      productId: line.product_id,
+      delta: qty,
+      movement_type: "transfer_in",
+      reason: "transfer",
+      reason_note: `Transfer ${ctx.row.transfer_number}: ${why}, stock back at the source`,
+      staff_id: ctx.actor?.id || null,
+      return_lots: (line.lots || []).map((lot) => ({ lot_id: lot.lot_id, qty: lot.qty, expiry_date: lot.expiry_date || null })),
+    },
+    { transaction }
+  )
+  await line.update({ stock_out_at: null }, { transaction })
+}
+
+async function sourceContext(storeId, row, actor, fromId = row.from_location_id) {
+  return { storeId, store: await getStoreForManager(storeId), from: await loadLocation(storeId, fromId), row, actor }
+}
+
 /**
  * Creates one transfer: from one location to every destination with its own products and qty.
  * The source must hold, per product, the qty of every destination together.
  */
 export async function createTransfer(storeId, fields, actor) {
-  await getStoreForManager(storeId)
+  const store = await getStoreForManager(storeId)
   const from = await loadLocation(storeId, fields.from_location_id)
   const lines = await buildLines(storeId, from, fields.destinations)
 
@@ -149,7 +212,10 @@ export async function createTransfer(storeId, fields, actor) {
       },
       { transaction }
     )
-    await StockTransferItem.bulkCreate(lineRows(storeId, row.id, lines), { transaction })
+    const created = await StockTransferItem.bulkCreate(lineRows(storeId, row.id, lines), { transaction })
+    // The stock leaves the source now: on the way, it is no longer on the source's shelf.
+    const ctx = { storeId, store, from, row, actor }
+    for (const line of created) await takeFromSource(ctx, line, transaction)
     return row.id
   })
   return getTransferView(storeId, id)
@@ -171,7 +237,7 @@ function lineRows(storeId, transferId, lines) {
  * The lines of a transfer from `from` (one per product per destination) after checking the source
  * holds, per product, the qty of every destination together.
  */
-async function buildLines(storeId, from, destinations) {
+async function buildLines(storeId, from, destinations, held = new Map()) {
   const lines = []
   const totalByProduct = new Map()
   for (const dest of destinations) {
@@ -187,7 +253,7 @@ async function buildLines(storeId, from, destinations) {
   }
   // Reject up front instead of letting an impossible transfer sit on the way.
   for (const [productId, qty] of totalByProduct) {
-    const have = await available(from.id, productId)
+    const have = Number(((await available(from.id, productId)) + (held.get(productId) || 0)).toFixed(4))
     if (qty > have) {
       const title = lines.find((line) => line.product_id === productId)?.title || "a product"
       throw new ConflictError(`Only ${have} of ${title} available at the source location (${qty} sent)`)
@@ -217,9 +283,11 @@ export async function replaceTransfer(storeId, id, fields) {
   if (!open.length && !fields.destinations) throw new ConflictError("A cancelled transfer can only change by sending its destinations again")
   const from = fields.from_location_id ? await loadLocation(storeId, fields.from_location_id) : await loadLocation(storeId, row.from_location_id)
 
+  // What this transfer already took off the source comes back first, so it counts as available.
+  const held = heldBy(row, from.id)
   let lines = null
   if (fields.destinations) {
-    lines = await buildLines(storeId, from, fields.destinations)
+    lines = await buildLines(storeId, from, fields.destinations, held)
   } else if (from.id !== row.from_location_id) {
     // Same products from another source: it must not be one of the destinations, and must hold them.
     if (open.some((item) => item.to_location_id === from.id)) {
@@ -231,14 +299,19 @@ export async function replaceTransfer(storeId, id, fields) {
       if (!dest) destinations.push((dest = { to_location_id: item.to_location_id, products: [] }))
       dest.products.push({ product_id: item.product_id, qty: Number(item.qty) })
     }
-    lines = await buildLines(storeId, from, destinations)
+    lines = await buildLines(storeId, from, destinations, held)
   }
 
   await sequelize.transaction(async (transaction) => {
     if (lines) {
-      // Nothing moved yet, so the old lines are simply replaced by the new ones.
+      // Nothing arrived yet: the old lines give their stock back to the old source, then the new
+      // lines take theirs off the (new) source.
+      const oldCtx = await sourceContext(storeId, row, null)
+      for (const item of open) await returnToSource(oldCtx, item, "changed", transaction)
       await StockTransferItem.destroy({ where: { transfer_id: row.id }, transaction })
-      await StockTransferItem.bulkCreate(lineRows(storeId, row.id, lines), { transaction })
+      const created = await StockTransferItem.bulkCreate(lineRows(storeId, row.id, lines), { transaction })
+      const newCtx = { ...oldCtx, from }
+      for (const line of created) await takeFromSource(newCtx, line, transaction)
     }
     await row.update(
       {
@@ -260,6 +333,13 @@ export async function deleteTransfer(storeId, id) {
   const row = await getTransfer(storeId, id)
   assertNothingReceived(row, "deleted")
   const view = publicTransfer(row)
+  // What is still on the way goes back to the source.
+  const ctx = await sourceContext(storeId, row, null)
+  await sequelize.transaction(async (transaction) => {
+    for (const item of row.items || []) {
+      if (OPEN.includes(item.status)) await returnToSource(ctx, item, "deleted", transaction)
+    }
+  })
   await row.destroy()
   const deleted = await StockTransfer.findOne({ where: { id: row.id }, paranoid: false, attributes: ["deleted_at"] })
   return { view, deleted_at: deleted?.deleted_at || new Date() }
@@ -315,7 +395,9 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
       if (Number.isNaN(received) || received < 0 || received > qty) {
         throw new AppError(`received_qty must be between 0 and ${qty}`, 400)
       }
-      if ((await available(from.id, line.product_id, transaction)) < qty) {
+      // A line of an older transfer takes its qty off the source now; a newer one already did.
+      const alreadyOut = Boolean(line.stock_out_at)
+      if (!alreadyOut && (await available(from.id, line.product_id, transaction)) < qty) {
         throw new ConflictError("Insufficient stock at source location")
       }
       const to = await loadLocation(storeId, line.to_location_id)
@@ -326,7 +408,9 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
       if (lineNote) shortNotes.push(lineNote)
       const movementNote = [row.note, note, lineNote].filter(Boolean).join(" — ") || null
       // It leaves the source from the lots that expire first (FEFO)…
-      const out = await applyStockDelta(
+      const out = alreadyOut
+        ? { lots: line.lots || [] }
+        : await applyStockDelta(
         {
           storeId,
           storeIdInt: store.store_id_int,
@@ -388,8 +472,13 @@ export async function cancelTransfer(storeId, id, { to_location_id, products } =
   const row = await getTransfer(storeId, id)
   const picked = await pickLines(storeId, row, { to_location_id, products }, actor?.role === "store_admin" ? null : actor)
   if (!picked.length) throw new ConflictError("Only stock still on the way can be cancelled")
+  const ctx = await sourceContext(storeId, row, actor)
   await sequelize.transaction(async (transaction) => {
-    for (const { line } of picked) await line.update({ status: "cancelled" }, { transaction })
+    for (const { line } of picked) {
+      // It never arrived: the qty goes back into the source's lots.
+      await returnToSource(ctx, line, "cancelled", transaction)
+      await line.update({ status: "cancelled" }, { transaction })
+    }
     await refreshStatus(row, transaction)
   })
   return getTransferView(storeId, id)
@@ -439,21 +528,34 @@ export async function updateTransfer(storeId, id, fields) {
     changes.push({ line: open[0], patch })
   }
 
-  // The source must still hold every product's open qty after the change.
+  // The source must still hold every product's open qty after the change (what this transfer
+  // already took off it counts as available).
+  const held = heldBy(row, row.from_location_id)
   const totals = new Map()
   for (const item of open) {
     const change = changes.find((c) => c.line.id === item.id)
     totals.set(item.product_id, (totals.get(item.product_id) || 0) + Number(change?.patch.qty ?? item.qty))
   }
   for (const [productId, qty] of totals) {
-    const have = await available(row.from_location_id, productId)
+    const have = Number(((await available(row.from_location_id, productId)) + (held.get(productId) || 0)).toFixed(4))
     if (qty > have) throw new ConflictError(`Only ${have} available at the source location`)
   }
 
   const note = fields.note === undefined ? undefined : fields.note == null ? null : String(fields.note).trim()
   if (!changes.length && note === undefined) throw new AppError("Send products, qty, to_location_id or note", 400)
+  const ctx = await sourceContext(storeId, row, null)
   await sequelize.transaction(async (transaction) => {
-    for (const { line, patch } of changes) await line.update(patch, { transaction })
+    for (const { line, patch } of changes) {
+      const qtyChanged = patch.qty !== undefined && Number(patch.qty) !== Number(line.qty)
+      if (qtyChanged && line.stock_out_at) {
+        // The old qty goes back to the source, the new qty leaves it.
+        await returnToSource(ctx, line, "qty changed", transaction)
+        await line.update(patch, { transaction })
+        await takeFromSource(ctx, line, transaction)
+      } else {
+        await line.update(patch, { transaction })
+      }
+    }
     if (note !== undefined) await row.update({ note }, { transaction })
   })
   return getTransferView(storeId, id)

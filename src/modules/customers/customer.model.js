@@ -19,6 +19,8 @@ export const Customer = sequelize.define(
     remaining_debt: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     debt_notes: { type: DataTypes.TEXT, allowNull: true },
     is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    // Soft delete: set by DELETE /customers/:id; the row, its sales and its ledger stay.
+    deleted_at: { type: DataTypes.DATE, allowNull: true },
     ...catalogChannelVisibilityFields(),
   },
   {

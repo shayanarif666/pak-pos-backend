@@ -759,6 +759,7 @@ export async function customers(req) {
     where[Op.or] = [{ name: { [Op.like]: like } }, { phone: { [Op.like]: like } }, { email: { [Op.like]: like } }]
   }
   if (ids) where.customer_number = { [Op.in]: ids }
+  where.deleted_at = null
   const { rows, count } = await Customer.findAndCountAll({
     where,
     include: [{ model: Location, attributes: ["id", "name", "location_id_int"] }],

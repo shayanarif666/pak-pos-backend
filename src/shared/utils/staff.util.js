@@ -50,3 +50,28 @@ export function actingAs(actor, staff) {
     user_number: staff.user_number,
   }
 }
+
+const BRANCH_ROLES = new Set(["manager", "cashier"])
+
+/**
+ * Remembers staff_id / staffId of the raw body before validate() replaces req.body with only the
+ * fields it knows (so a till can say which PIN-picked staff member is adding a category / product).
+ */
+export function keepStaffRef(req, _res, next) {
+  req.staffRef = staffRefFrom(req.body || {})
+  next()
+}
+
+/**
+ * Who adds a catalog row: the signed-in user, or the staff member the till sent as staff_id (a
+ * cashier, who never holds a token). A manager / cashier works at the till's location (else their own).
+ */
+export async function catalogActor(req, ref) {
+  const user = req.user?.get ? req.user.get({ plain: true }) : { ...req.user }
+  const base = { ...user, location_id: req.auth?.location_id || user.location_id || null }
+  const staff = await resolveStaff(base.store_id || req.storeId, ref || null, null)
+  if (!staff) return base
+  const actor = actingAs(base, staff)
+  if (BRANCH_ROLES.has(staff.role)) actor.location_id = base.location_id || staff.location_id || null
+  return actor
+}

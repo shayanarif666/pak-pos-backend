@@ -1,4 +1,5 @@
 import { Router } from "express"
+import { keepStaffRef } from "../../shared/utils/staff.util.js"
 import { bulkDelete } from "../../shared/utils/bulkDelete.util.js"
 import { productLists, weightedLists } from "../dashboard/dashboardLists.js"
 import { authMiddleware } from "../../shared/middlewares/auth.middleware.js"
@@ -53,6 +54,8 @@ const router = Router()
 const tenant = [authMiddleware, tenantMiddleware, requireTenantStore]
 const catalogRead = [...tenant, authorize("store_admin", "manager", "cashier")]
 const catalogWrite = [...tenant, authorize("store_admin", "manager")]
+// Adding a product: any staff role (a manager / cashier without location_scope sells it at their own location).
+const catalogCreate = [...tenant, authorize("store_admin", "manager", "cashier")]
 
 // PATCH /bulk takes the body of its POST (storeId, items[] with the POST field names).
 const PATCH_BODY = bulkPatch()
@@ -71,14 +74,15 @@ router.delete("/:id/variants/:variantId/image", ...catalogWrite, removeVariantIm
 router.delete("/:id/variants/:variantId", ...catalogWrite, removeVariant)
 router.post(
   "/",
-  ...catalogWrite,
+  ...catalogCreate,
   uploadProductImages(),
   applyProductImages({ kind: "products" }),
   requestScope({ location: false }),
+  keepStaffRef,
   validate(parseCreateProduct),
   create
 )
-router.post("/bulk", ...catalogWrite, requestScope({ location: false }), createBulk)
+router.post("/bulk", ...catalogCreate, requestScope({ location: false }), createBulk)
 // Bulk updates (POS offline sync): items[] = [{ id (product number), ...fields }].
 router.patch("/bulk", ...catalogWrite, ...PATCH_BODY, patchBulk)
 router.patch("/bulk/weight", ...catalogWrite, ...PATCH_BODY, patchBulkWeight)

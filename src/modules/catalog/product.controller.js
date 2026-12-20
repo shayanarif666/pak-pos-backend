@@ -1,4 +1,5 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
+import { catalogActor, staffRefFrom } from "../../shared/utils/staff.util.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { bulkStatus, posBulkResponse, extractBulkItems, runBulk } from "../../shared/utils/bulk.util.js"
@@ -92,7 +93,8 @@ export const getVariant = asyncHandler(async (req, res) => {
 
 export const create = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
-  const product = await productService.createProduct(store, req.body, req.user)
+  // staff_id: the PIN-picked staff member adding it (a cashier's product is sold at their location).
+  const product = await productService.createProduct(store, req.body, await catalogActor(req, req.staffRef))
   if (posShape(req)) {
     // Every field, with short numbers (id = product_number, category_id = category_number).
     return apiResponse(res, 201, "Products Created", await posProduct(product))
@@ -103,7 +105,8 @@ export const create = asyncHandler(async (req, res) => {
 export const createBulk = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
   const data = await runBulk(extractBulkItems(req.body), async (item) => {
-    return productService.createProduct(store, parseCreateProduct(item), req.user)
+    const actor = await catalogActor(req, staffRefFrom(item) || staffRefFrom(req.body))
+    return productService.createProduct(store, parseCreateProduct(item), actor)
   })
   if (posShape(req)) {
     const created = []

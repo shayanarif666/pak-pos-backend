@@ -1,4 +1,5 @@
 import { Router } from "express"
+import { keepStaffRef } from "../../shared/utils/staff.util.js"
 import { bulkDelete } from "../../shared/utils/bulkDelete.util.js"
 import { categoryLists, categoryOne } from "../dashboard/dashboardLists.js"
 import { authMiddleware } from "../../shared/middlewares/auth.middleware.js"
@@ -53,19 +54,21 @@ const categoryImages = [
   ]),
 ]
 
+// Any staff role may add a category; a manager / cashier who leaves out location_scope gets their own location.
 router.post(
   "/",
   ...tenant,
-  authorize("store_admin", "manager"),
+  authorize("store_admin", "manager", "cashier"),
   ...categoryImages,
   requestScope({ location: false }),
+  keepStaffRef,
   validate(parseCreateCategory),
   create
 )
 router.post(
   "/bulk",
   ...tenant,
-  authorize("store_admin", "manager"),
+  authorize("store_admin", "manager", "cashier"),
   requestScope({ location: false }),
   createBulk
 )

@@ -57,6 +57,8 @@ import * as registerSessionCloseDevice from "./migrations/20261204120000-registe
 import * as lineGrossTotal from "./migrations/20261205120000-line-gross-total.js"
 import * as cashMovements from "./migrations/20261206120000-cash-movements.js"
 import * as syncEvents from "./migrations/20261207120000-sync-events.js"
+import * as transferStockOut from "./migrations/20261220120000-transfer-stock-out.js"
+import * as customerSoftDelete from "./migrations/20261220130000-customer-soft-delete.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -172,6 +174,10 @@ const REQUIRED = [
   cashMovements,
   // sync_events: real-time sync, the changes a till catches up on (GET /sync/events).
   syncEvents,
+  // stock_transfer_items.stock_out_at: a transfer takes its stock off the source when it is created.
+  transferStockOut,
+  // customers.deleted_at: DELETE /customers/:id is a soft delete.
+  customerSoftDelete,
 ]
 
 export async function ensureSchema() {

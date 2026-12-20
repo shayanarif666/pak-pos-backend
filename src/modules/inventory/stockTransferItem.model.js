@@ -24,6 +24,10 @@ export const StockTransferItem = sequelize.define(
     received_by: uuidCol(true),
     // The lots this line left from (and arrived as): [{ lot_id, lot_number, qty, expiry_date }].
     lots: { type: DataTypes.JSON, allowNull: true },
+    // When the qty left the source (set when the transfer is created; the stock is back at the
+    // source again when the line is cancelled). null = an older transfer: the source gives it up
+    // only when the destination receives it.
+    stock_out_at: { type: DataTypes.DATE, allowNull: true },
   },
   {
     ...modelOptions,

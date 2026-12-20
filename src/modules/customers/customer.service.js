@@ -50,7 +50,7 @@ async function resolveLocation(storeId, locationId) {
 }
 
 export async function listCustomers(storeId, query = {}) {
-  const where = { store_id: storeId }
+  const where = { store_id: storeId, deleted_at: null }
   if (query.q) {
     const q = `%${String(query.q).trim()}%`
     where[Op.or] = [
@@ -70,11 +70,20 @@ export async function listCustomers(storeId, query = {}) {
 export async function getCustomer(storeId, id) {
   const row = await Customer.findOne({
     // id: the customer number (e.g. 1) or the UUID.
-    where: { ...(/^[0-9]+$/.test(String(id)) ? { customer_number: Number(id) } : { id }), store_id: storeId },
+    where: { ...(/^[0-9]+$/.test(String(id)) ? { customer_number: Number(id) } : { id }), store_id: storeId, deleted_at: null },
     include: [locationInclude],
   })
   if (!row) throw new NotFoundError("Customer not found")
   return row
+}
+
+/** DELETE /customers/:id — soft delete: hidden from every list and the POS; sales and ledger stay. */
+export async function deleteCustomer(storeId, id) {
+  const row = await getCustomer(storeId, id)
+  const view = publicCustomer(row)
+  const deleted_at = new Date()
+  await row.update({ deleted_at, is_active: false })
+  return { ...view, is_active: false, deleted_at }
 }
 
 export async function getCustomerView(storeId, id) {
