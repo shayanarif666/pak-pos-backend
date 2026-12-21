@@ -67,7 +67,10 @@ function lineFigures(order, item, opts = {}) {
   const orderSubtotal = Number(order.subtotal || 0)
   const orderDiscount = Number(order.discount_amount || 0) + Number(order.coupon_discount_amount || 0)
   const lineSubtotal = Number(item.subtotal || 0)
-  const gross = money(Number(item.unit_price || 0) * qty * share)
+  // The line's own gross when saved: a pack sold for 1000 is 24 × 41.67 = 1000.08 when rebuilt from
+  // the rounded unit price, so gross sales and net sales did not add up by a few paisa.
+  const savedGross = item.gross_amount == null || item.gross_amount === "" ? null : Number(item.gross_amount)
+  const gross = money((Number.isFinite(savedGross) ? savedGross : Number(item.unit_price || 0) * qty) * share)
   const line_discount = money(Number(item.discount_amount || 0) * share)
   const order_discount = orderSubtotal > 0 ? money(orderDiscount * (lineSubtotal / orderSubtotal) * share) : 0
   const net = money(lineSubtotal * share - order_discount)
