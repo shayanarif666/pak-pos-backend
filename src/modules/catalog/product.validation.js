@@ -259,9 +259,10 @@ function resolveProductImages(body, { allowMissingImages = false } = {}) {
 const REF_RE = /^([1-9][0-9]*|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 
 /**
- * Stock per location: stock: [{ location_id, qty, stock_unit?, expiry_date? }] (location number or
- * UUID), or one number (older clients) for the request's location. stock_unit: unit (loose items,
- * default) or pack (qty is whole packs of a pack product). Returns [{ location, qty, stock_unit, expiry_date }]
+ * Stock per location: stock: [{ location_id, qty, stock_unit?, expiry_date? }], or for a pack product
+ * [{ location_id, number_of_packs, loose_units, qty?, expiry_date? }] (qty = their total, checked in
+ * stockInUnits) (location number or UUID), or one number (older clients) for the request's location. stock_unit: unit (loose items,
+ * default) or pack (qty is whole packs of a pack product). Returns [{ location, qty, number_of_packs, loose_units, stock_unit, expiry_date }]
  * (location null = the request's location), or undefined when nothing was sent. A location sent
  * twice keeps its last row.
  */
@@ -292,8 +293,18 @@ function parseStockRows(row, label) {
     const location = entry.location_id ?? entry.locationId
     if (location == null || location === "") throw new AppError(`${at}.location_id is required`, 400)
     if (!REF_RE.test(String(location).trim())) throw new AppError(`${at}.location_id must be a location number or UUID`, 400)
-    const qty = Number(entry.qty)
-    if (entry.qty == null || entry.qty === "" || Number.isNaN(qty) || qty < 0) {
+    const count = (key, { integer = false } = {}) => {
+      if (entry[key] == null || entry[key] === "") return undefined
+      const value = Number(entry[key])
+      if (Number.isNaN(value) || value < 0 || (integer && !Number.isInteger(value))) {
+        throw new AppError(`${at}.${key} must be a ${integer ? "whole " : ""}number >= 0`, 400)
+      }
+      return value
+    }
+    const number_of_packs = count("number_of_packs", { integer: true })
+    const loose_units = count("loose_units")
+    const qty = count("qty")
+    if (qty === undefined && number_of_packs === undefined && loose_units === undefined) {
       throw new AppError(`${at}.qty must be a number >= 0`, 400)
     }
     let expiry_date
@@ -302,7 +313,7 @@ function parseStockRows(row, label) {
       expiry_date = String(entry.expiry_date).slice(0, 10)
     }
     const stock_unit = parseStockUnit(entry.stock_unit, `${at}.stock_unit`)
-    byLocation.set(String(location).trim(), { location: String(location).trim(), qty, stock_unit, expiry_date })
+    byLocation.set(String(location).trim(), { location: String(location).trim(), qty, number_of_packs, loose_units, stock_unit, expiry_date })
   })
   return [...byLocation.values()]
 }

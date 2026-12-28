@@ -843,6 +843,7 @@ export async function createOrder(actor, input) {
           staffId: cashier_id,
           orderId: order.id,
           isCustom: is_custom,
+          saleUnit: line.sale_unit,
         },
         { transaction }
       )

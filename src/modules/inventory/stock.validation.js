@@ -38,6 +38,9 @@ function signedQty(movement_type, value, label) {
   return qty
 }
 
+/** stock_unit unit was sent: loose units move. Left out = whole packs first, then loose units. */
+const saysUnits = (value) => String(value ?? "").trim().toLowerCase() === "unit"
+
 /** stock: [{ location_id, qty, stock_unit?, expiry_date? }] → one unit per location (stock_unit unit | pack). */
 function stockUnits(list, movement_type, label, variant = null) {
   if (!Array.isArray(list) || !list.length) throw new AppError(`${label} must be a non-empty array of { location_id, qty }`, 400)
@@ -53,6 +56,7 @@ function stockUnits(list, movement_type, label, variant = null) {
       location: location == null || location === "" ? null : String(location).trim(),
       qty: signedQty(movement_type, entry.qty, `${at}.qty`),
       stock_unit: parseStockUnit(entry.stock_unit, `${at}.stock_unit`),
+      loose: saysUnits(entry.stock_unit),
       expiry_date: parseExpiry(entry.expiry_date, `${at}.expiry_date`),
       // The lot to take from / add to (its number); left out: stock in = the lot of its expiry date,
       // stock out = the lot that expires first.
@@ -119,6 +123,7 @@ export function parseCreateMovement(body) {
       location: null,
       qty: signedQty(movement_type, body.qty, "qty"),
       stock_unit: parseStockUnit(body.stock_unit, "stock_unit"),
+      loose: saysUnits(body.stock_unit),
       expiry_date: parseExpiry(body.expiry_date, "expiry_date"),
     }]
   }

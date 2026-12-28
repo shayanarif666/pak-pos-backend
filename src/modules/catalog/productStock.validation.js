@@ -87,7 +87,7 @@ function nonNegative(item, key, { integer = false } = {}) {
 /**
  * One item of PATCH /product-stocks/bulk (product_id / variant_id / location_id are read by the
  * controller). The new stock: qty (the total in units), or delta (+ adds / − takes away), or for a
- * pack product number_of_packs (+ loose_units when it sells loose); expiry_date (YYYY-MM-DD, null
+ * pack product number_of_packs (+ loose_units when it sells loose; qty may be sent with them, as their total); expiry_date (YYYY-MM-DD, null
  * clears it), low_stock_threshold (null = the product's own), reason, movement_type, reason_note.
  */
 export function parseStockEditItem(item) {
@@ -100,8 +100,12 @@ export function parseStockEditItem(item) {
   }
   if (item.number_of_packs !== undefined) out.number_of_packs = nonNegative(item, "number_of_packs", { integer: true })
   if (item.loose_units !== undefined) out.loose_units = nonNegative(item, "loose_units")
-  const ways = ["qty", "delta"].filter((key) => out[key] !== undefined).length + (out.number_of_packs !== undefined || out.loose_units !== undefined ? 1 : 0)
-  if (ways > 1) throw new AppError("Send one of qty, delta, or number_of_packs (+ loose_units)", 400)
+  const packs = out.number_of_packs !== undefined || out.loose_units !== undefined
+  const ways = out.qty !== undefined || out.delta !== undefined || packs
+  // qty may come with the packs: their total (checked against the pack size later).
+  if (out.delta !== undefined && (out.qty !== undefined || packs)) {
+    throw new AppError("Send delta alone, or qty and / or number_of_packs (+ loose_units)", 400)
+  }
   if (item.expiry_date !== undefined) {
     if (item.expiry_date === null || item.expiry_date === "") out.expiry_date = null
     else {
@@ -132,7 +136,7 @@ export function parseStockEditItem(item) {
   // out: qty is the whole stock's new total and expiry_date goes on the lot that expires first.
   const lot = item.lot_id ?? item.lotId
   if (lot != null && lot !== "") {
-    if (!/^[1-9]d*$/.test(String(lot).trim())) throw new AppError("lot_id must be a lot number (1, 2, 3…)", 400)
+    if (!/^[1-9]\d*$/.test(String(lot).trim())) throw new AppError("lot_id must be a lot number (1, 2, 3…)", 400)
     out.lot_id = String(lot).trim()
   }
   return out

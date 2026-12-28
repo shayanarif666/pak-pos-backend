@@ -1150,7 +1150,7 @@ export async function weightList(req) {
         price == null || unit.unit_tax_value == null ? null : Number((price - unit.unit_discount_value + unit.unit_tax_value).toFixed(2)),
       pack: pack ? { size: Number(row.pack_size), price: Number(row.pack_selling_price) } : null,
       stock,
-      qty_packs: pack ? Math.floor(stock / Number(row.pack_size)) : null,
+      qty_packs: pack ? (row.stocks || []).reduce((sum, one) => sum + Number(one.number_of_packs || 0), 0) : null,
       status: row.is_active === false || (!variant && product.is_active === false) ? "inactive" : "active",
     }
   })

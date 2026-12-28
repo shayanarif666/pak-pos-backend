@@ -59,6 +59,7 @@ import * as cashMovements from "./migrations/20261206120000-cash-movements.js"
 import * as syncEvents from "./migrations/20261207120000-sync-events.js"
 import * as transferStockOut from "./migrations/20261220120000-transfer-stock-out.js"
 import * as customerSoftDelete from "./migrations/20261220130000-customer-soft-delete.js"
+import * as stockLooseQty from "./migrations/20261228100000-stock-loose-qty.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -178,6 +179,8 @@ const REQUIRED = [
   transferStockOut,
   // customers.deleted_at: DELETE /customers/:id is a soft delete.
   customerSoftDelete,
+  // product_stocks.loose_qty: sealed packs and loose units of a pack product's stock.
+  stockLooseQty,
 ]
 
 export async function ensureSchema() {

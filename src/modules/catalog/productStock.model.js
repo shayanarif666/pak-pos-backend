@@ -13,6 +13,9 @@ export const ProductStock = sequelize.define(
     location_id_int: { type: DataTypes.INTEGER, allowNull: false },
     product_id: uuidCol(false),
     qty: { type: DataTypes.DECIMAL(12, 4), allowNull: false, defaultValue: 0 },
+    // How many of qty are loose units; the rest are in sealed packs (see packSplit.util.js).
+    // null = not a pack product, or not split yet: what does not fill a pack is loose.
+    loose_qty: { type: DataTypes.DECIMAL(12, 4), allowNull: true },
     // Units sold so far at this location (sales add, refunds take back).
     unit_sold: { type: DataTypes.DECIMAL(12, 4), allowNull: false, defaultValue: 0 },
     low_stock_threshold: { type: DataTypes.DECIMAL(12, 4), allowNull: true },

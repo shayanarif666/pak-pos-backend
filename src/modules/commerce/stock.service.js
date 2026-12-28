@@ -9,6 +9,8 @@ export async function deductSaleStock(
     staffId,
     orderId,
     isCustom,
+    // pack = whole packs were sold; else single units, off the loose ones (a pack is opened when they run out).
+    saleUnit = "unit",
   },
   { transaction }
 ) {
@@ -24,6 +26,7 @@ export async function deductSaleStock(
       reason: "sale",
       staff_id: staffId || null,
       order_id: orderId,
+      ...(saleUnit === "pack" ? {} : { loose_delta: -Number(qty) }),
       // A sale is never refused for stock: the stock may go below 0.
       allow_negative: true,
     },
@@ -86,6 +89,8 @@ export async function restockSaleStock(
       staff_id: staffId || null,
       order_id: orderId,
       return_lots: plan,
+      // Back the way it was sold: packs as packs, single units as loose ones.
+      ...(item && item.sale_unit !== "pack" ? { loose_delta: Number(qty) } : {}),
     },
     { transaction }
   )

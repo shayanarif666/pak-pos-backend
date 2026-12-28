@@ -10,6 +10,8 @@ import { AppError } from "../../shared/errors/AppError.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
+import { Product } from "../catalog/product.model.js"
+import { packSizeOf, splitStock } from "../../shared/utils/packSplit.util.js"
 import { nextStockTransferNumber } from "../../shared/utils/counter.util.js"
 
 /*
@@ -27,6 +29,16 @@ import { nextStockTransferNumber } from "../../shared/utils/counter.util.js"
 const OPEN = ["pending", "on_the_way"]
 const itemsInclude = { model: StockTransferItem, as: "items" }
 const num = (value) => (value == null ? null : Number(value))
+
+/** The lots of a line as an array. */
+const lineLots = (item) => (Array.isArray(item.lots) ? item.lots : typeof item.lots === "string" ? JSON.parse(item.lots || "[]") : [])
+
+/** The lots a line left from, the first one carrying how much of the line was loose (null = not a pack product). */
+function sentLots(out) {
+  const lots = (out.lots || []).map((lot) => ({ ...lot, qty: Math.abs(lot.qty) }))
+  if (lots.length && out.loose_moved != null) lots[0].loose_units = Math.max(0, -out.loose_moved)
+  return lots
+}
 
 /** The transfer with its lines grouped by destination (plus the old single-line fields). */
 export function publicTransfer(row) {
@@ -49,7 +61,7 @@ export function publicTransfer(row) {
       received_at: item.received_at,
       received_by: item.received_by,
       // The lots it left from (and arrived as), once received: [{ lot_id, lot_number, qty, expiry_date }].
-      lots: Array.isArray(item.lots) ? item.lots : typeof item.lots === "string" ? JSON.parse(item.lots || "[]") : [],
+      lots: lineLots(item).map(({ loose_units, ...lot }) => lot),
     })
   }
   for (const dest of destinations) dest.status = groupStatus(dest.products)
@@ -132,6 +144,14 @@ async function available(locationId, productId, transaction) {
   return Number(stock?.qty || 0)
 }
 
+/** The loose units of a pack product at a location; null when they cannot simply be added to (none left, oversold). */
+async function looseAt(locationId, productId, transaction) {
+  const stock = await ProductStock.findOne({ where: { location_id: locationId, product_id: productId }, include: [{ model: Product }], transaction })
+  if (!stock) return 0
+  const split = splitStock(stock.Product, stock.qty, stock.loose_qty)
+  return split && split.loose >= 0 && split.packs >= 0 ? split.loose : null
+}
+
 /** Qty per product that the open lines of this transfer already took off `fromId` (it can be used again). */
 function heldBy(row, fromId) {
   const held = new Map()
@@ -160,7 +180,7 @@ async function takeFromSource(ctx, line, transaction) {
     },
     { transaction }
   )
-  const lots = (out.lots || []).map((lot) => ({ ...lot, qty: Math.abs(lot.qty) }))
+  const lots = sentLots(out)
   await line.update({ lots: lots.length ? lots : null, stock_out_at: new Date() }, { transaction })
 }
 
@@ -179,7 +199,9 @@ async function returnToSource(ctx, line, why, transaction) {
       reason: "transfer",
       reason_note: `Transfer ${ctx.row.transfer_number}: ${why}, stock back at the source`,
       staff_id: ctx.actor?.id || null,
-      return_lots: (line.lots || []).map((lot) => ({ lot_id: lot.lot_id, qty: lot.qty, expiry_date: lot.expiry_date || null })),
+      // Packs come back as packs, loose units as loose units.
+      loose_delta: lineLots(line)[0]?.loose_units,
+      return_lots: lineLots(line).map((lot) => ({ lot_id: lot.lot_id, qty: lot.qty, expiry_date: lot.expiry_date || null })),
     },
     { transaction }
   )
@@ -409,8 +431,8 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
       const movementNote = [row.note, note, lineNote].filter(Boolean).join(" — ") || null
       // It leaves the source from the lots that expire first (FEFO)…
       const out = alreadyOut
-        ? { lots: line.lots || [] }
-        : await applyStockDelta(
+        ? lineLots(line)
+        : sentLots(await applyStockDelta(
         {
           storeId,
           storeIdInt: store.store_id_int,
@@ -423,9 +445,17 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
           staff_id: actor.id,
         },
         { transaction }
-      )
+      ))
       // …and arrives as lots with the same expiry dates (a shortfall comes off the last lots).
-      const left = (out.lots || []).map((lot) => ({ ...lot, qty: Math.abs(lot.qty) }))
+      const left = out
+      // It arrives as it left: as many sealed packs as were sent (and fit in what arrived), the rest loose.
+      const size = packSizeOf(await Product.findByPk(line.product_id, { transaction }))
+      const sentLoose = left[0]?.loose_units
+      let looseToArrive = null
+      if (size && sentLoose != null) {
+        const packs = Math.min(Math.round((qty - sentLoose) / size), Math.floor(received / size))
+        looseToArrive = Number((received - packs * size).toFixed(4))
+      }
       let toArrive = received
       const parts = []
       for (const lot of left) {
@@ -435,6 +465,9 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
         toArrive = Number((toArrive - part).toFixed(4))
       }
       if (toArrive > 0) parts.push({ qty: toArrive, expiry_date: undefined })
+      // The split is the location's, not a lot's: each lot adds its units and the last one sets the loose units.
+      const lastPart = parts[parts.length - 1]
+      const looseBefore = looseToArrive == null ? null : await looseAt(to.id, line.product_id, transaction)
       for (const part of parts) {
         await applyStockDelta(
           {
@@ -443,6 +476,7 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
             location: to,
             productId: line.product_id,
             delta: part.qty,
+            ...(part === lastPart && looseBefore != null ? { loose_target: looseBefore + looseToArrive } : {}),
             movement_type: "transfer_in",
             reason: "transfer",
             reason_note: movementNote,

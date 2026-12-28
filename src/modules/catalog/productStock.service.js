@@ -11,6 +11,7 @@ import { StockLot } from "./stockLot.model.js"
 import { getProduct, publicStock } from "./product.service.js"
 import { nextStockMovementNumber } from "../../shared/utils/counter.util.js"
 import { findLot, lotSource, moveLots, setLotExpiry, soonestExpiry } from "./stockLots.service.js"
+import { moveSplit, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -103,6 +104,10 @@ export async function applyStockDelta(
     lot_supplier_id,
     // A sale: the stock may go below 0.
     allow_negative = false,
+    // A pack product: how many of the delta's units are loose (left out = whole packs first), or
+    // loose_target = the loose units there are now (a count).
+    loose_delta,
+    loose_target,
   },
   { transaction }
 ) {
@@ -150,7 +155,10 @@ export async function applyStockDelta(
     await setLotExpiry({ storeId, location, productId, lotRef: lot_id, expiry: expiry_date }, transaction)
   }
 
-  const patch = { qty: newQty, unit_sold: newSold }
+  const product = await Product.findByPk(productId, { transaction })
+  // Sealed packs and loose units (packSplit.util.js).
+  const split = moveSplit(product, { qty: oldQty, looseQty: row?.loose_qty, delta: signedDelta, looseDelta: loose_delta, looseTarget: loose_target })
+  const patch = { qty: newQty, loose_qty: split.loose_qty, unit_sold: newSold }
   if (low_stock_threshold !== undefined) patch.low_stock_threshold = low_stock_threshold
   // The stock row shows the soonest expiry still in stock (each lot keeps its own).
   const soonest = await soonestExpiry(location.id, productId, transaction)
@@ -159,7 +167,6 @@ export async function applyStockDelta(
   if (row?.deleted_at) patch.deleted_at = null
 
   if (!row) {
-    const product = await Product.findByPk(productId, { transaction })
     row = await ProductStock.create(
       {
         store_id: storeId,
@@ -182,9 +189,16 @@ export async function applyStockDelta(
   const signed = Number(delta)
   if (signed !== 0) {
     let running = oldQty
+    // How much of each movement was loose, kept with its lot: editing / deleting it undoes the same.
+    let looseLeft = split.loose_moved
     for (const lot of lots.length ? lots : [null]) {
       const part = lot ? Number(lot.qty) : signed
       running = Number((running + part).toFixed(4))
+      let loose = null
+      if (lot && looseLeft != null) {
+        loose = Math.sign(looseLeft) === Math.sign(part) ? Math.sign(part) * Math.min(Math.abs(looseLeft), Math.abs(part)) : 0
+        looseLeft = Number((looseLeft - loose).toFixed(4))
+      }
       movements.push(
         await StockMovement.create(
           {
@@ -204,7 +218,7 @@ export async function applyStockDelta(
             supplier_id: supplier_id || null,
             order_id: order_id || null,
             lot_id: lot?.lot_id || null,
-            lots: lot ? [lot] : null,
+            lots: lot ? [loose == null ? lot : { ...lot, loose }] : null,
             // A manual movement may name its own visibility; otherwise it follows the stock row.
             ...(visibility || copyVisibility(row)),
           },
@@ -218,7 +232,7 @@ export async function applyStockDelta(
   await publish({ storeId, type: "stock.changed", locationId: location.id, productIds: [productId] }, { transaction })
 
   // movement = the first one (movements has them all).
-  return { stock: row, movement: movements[0] || null, movements, qty: newQty, lots }
+  return { stock: row, movement: movements[0] || null, movements, qty: newQty, lots, loose_moved: split.loose_moved }
 }
 
 export async function putStock(actor, productId, fields) {
@@ -291,7 +305,8 @@ async function findStockEntry(actor, id, transaction) {
 
 /**
  * One row of PATCH /product-stocks/bulk: the stock of a product (or variant) at a location.
- * qty = the new total (or delta +/-, or number_of_packs + loose_units for a pack product),
+ * qty = the new total (or delta +/-, or number_of_packs + loose_units for a pack product, with or
+ * without their total as qty),
  * expiry_date, low_stock_threshold. A qty change writes a movement (adjustment / count unless
  * movement_type / reason are sent). Returns { movementId, stockId } for stockEditRows().
  */
@@ -308,15 +323,9 @@ export async function editStock(actor, productId, locationRef, fields) {
   if (product.has_variants) throw new AppError(`${product.title} has variants: send variant_id (the variant number)`, 400)
 
   let qty = fields.qty
+  let loose
   if (fields.number_of_packs !== undefined || fields.loose_units !== undefined) {
-    const packSize = Number(product.pack_size)
-    if (!product.is_pack_product || !(packSize >= 2)) {
-      throw new AppError(`${product.title} is not a pack product: send qty (units)`, 400)
-    }
-    if (!product.sell_loose && fields.loose_units) {
-      throw new AppError(`${product.title} is sold only in whole packs: send number_of_packs without loose_units`, 400)
-    }
-    qty = (fields.number_of_packs || 0) * packSize + (fields.loose_units || 0)
+    ;({ qty, loose } = stockInUnits(product, fields))
   }
 
   return sequelize.transaction(async (transaction) => {
@@ -332,6 +341,14 @@ export async function editStock(actor, productId, locationRef, fields) {
     const signed = newQty - oldQty
     if (fields.movement_type === "stock_in" && signed < 0) throw new AppError("stock_in cannot lower the stock", 400)
     if (fields.movement_type === "stock_out" && signed > 0) throw new AppError("stock_out cannot raise the stock", 400)
+    // The split is the whole stock's. A lot that is all of it sets it; one of several lots changes it by
+    // what changed in that lot (a lot's own loose units = what does not fill a pack).
+    const splitFields = {}
+    if (loose !== undefined) {
+      const wholeStock = !lot || oldQty === Number(row?.qty || 0)
+      if (wholeStock) splitFields.loose_target = loose
+      else splitFields.loose_delta = loose - (splitStock(product, oldQty)?.loose || 0)
+    }
     const { stock, movement } = await applyStockDelta(
       {
         storeId: actor.store_id,
@@ -347,6 +364,7 @@ export async function editStock(actor, productId, locationRef, fields) {
         // With a lot, a new expiry date is set on it below (a qty change keeps it in that lot).
         ...(lot && signed !== 0 ? {} : { expiry_date: fields.expiry_date }),
         lot_id: lot ? lot.id : undefined,
+        ...splitFields,
       },
       { transaction }
     )

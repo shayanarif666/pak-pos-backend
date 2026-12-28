@@ -10,7 +10,6 @@ import { Supplier } from "./supplier.model.js"
 import {
   getProduct,
   getProductByNumber,
-  numberOfPacks,
   publicStock,
   stockPlaces,
 } from "../catalog/product.service.js"
@@ -27,6 +26,7 @@ import {
 } from "../catalog/productStock.service.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { toItemQty } from "../../shared/utils/stockUnit.util.js"
+import { moveSplit, splitStock } from "../../shared/utils/packSplit.util.js"
 
 const movementInclude = [
   { model: Store, attributes: ["id", "name"] },
@@ -163,7 +163,7 @@ export async function createMovements(actor, fields) {
       if (!byRef.has(location.id)) throw new AppError(`${product.title} is not sold at ${location.name}`, 400)
       // stock_unit pack: unit.qty is whole packs of a pack product, moved as packs × pack_size items.
       const qty = toItemQty(target, unit.qty, unit.stock_unit)
-      created.push(await moveOne(actor, target, location, { ...fields, qty, expiry_date: unit.expiry_date, lot_id: unit.lot }))
+      created.push(await moveOne(actor, target, location, { ...fields, qty, loose_delta: unit.loose ? qty : undefined, expiry_date: unit.expiry_date, lot_id: unit.lot }))
     } catch (err) {
       failed.push({
         variant_id: unit.variant ? (/^\d+$/.test(unit.variant) ? Number(unit.variant) : unit.variant) : null,
@@ -187,6 +187,7 @@ async function moveOne(actor, product, location, fields) {
         location,
         productId: product.id,
         delta: fields.qty,
+        loose_delta: fields.loose_delta,
         movement_type: fields.movement_type,
         reason: fields.reason,
         reason_note: fields.reason_note,
@@ -211,7 +212,7 @@ async function moveOne(actor, product, location, fields) {
       // One per lot it moved (a stock out over two lots is two movements).
       movements: movements.map(view),
       stock: publicStock(stock, product),
-      summary: stockSummary(product, Number(stock.qty), refs),
+      summary: stockSummary(product, stock, refs),
     }
   })
 }
@@ -241,6 +242,7 @@ export async function createMovement(actor, fields) {
         location,
         productId: product.id,
         delta: fields.qty,
+        loose_delta: fields.loose_delta,
         movement_type: fields.movement_type,
         reason: fields.reason,
         reason_note: fields.reason_note,
@@ -258,27 +260,29 @@ export async function createMovement(actor, fields) {
       movement: movement ? view(movement) : null,
       movements: movements.map(view),
       stock: publicStock(stock, product),
-      summary: stockSummary(product, Number(stock.qty), (await productRefs([product.id])).get(product.id)),
+      summary: stockSummary(product, stock, (await productRefs([product.id])).get(product.id)),
     }
   })
 }
 
 /**
  * The POS response: the product's number and its stock at this location after the movement.
- * Pack products also get pack_size and how many full packs that stock makes.
+ * Pack products also get pack_size and that stock's sealed packs and loose units.
  */
-function stockSummary(product, qty, refs = null) {
-  const packSize = Number(product.pack_size)
+function stockSummary(product, stock, refs = null) {
+  const qty = Number(stock.qty)
+  const split = splitStock(product, qty, stock.loose_qty)
   // A variant: its product's number and its own variant number.
   const ids = {
     product_id: refs?.product?.product_number ?? product.product_number,
     ...(refs?.variant ? { variant_id: refs.variant.variant_number } : {}),
   }
-  if (product.is_pack_product && packSize >= 2) {
+  if (split) {
     return {
       ...ids,
-      pack_size: packSize,
-      number_of_packs: numberOfPacks(qty, packSize),
+      pack_size: Number(product.pack_size),
+      number_of_packs: split.packs,
+      loose_units: split.loose,
       qty,
     }
   }
@@ -362,6 +366,21 @@ async function shiftLots(row, diff, transaction) {
   await row.update({ lots: lots.length ? lots : null, lot_id: lots[0]?.lot_id || null }, { transaction })
 }
 
+const looseOfMovement = (lots) => lots.reduce((sum, lot) => sum + Number(lot.loose || 0), 0)
+
+/**
+ * How many of the diff's units are loose when a movement is edited / deleted: taken back in full, what
+ * it moved loose; a movement of loose units only, all of it. undefined = whole packs first (also for
+ * movements from before the split was kept).
+ */
+function looseOfShift(row, diff) {
+  const lots = movementLots(row)
+  if (!lots.length || lots.some((lot) => lot.loose == null)) return undefined
+  const loose = looseOfMovement(lots)
+  if (diff === -Number(row.qty)) return -loose
+  return loose === Number(row.qty) ? diff : undefined
+}
+
 /**
  * Moves the stock at the movement's product + location by diff, and shifts "stock after" of
  * every later movement there by the same amount (so the history still adds up).
@@ -400,11 +419,20 @@ async function shiftStock(row, diff, transaction) {
     }
   }
   // The lots move too: back into / out of the movement's own lot(s) first, then FEFO.
+  const looseDelta = looseOfShift(row, diff)
   if (diff !== 0) await shiftLots(row, diff, transaction)
   // A deleted stock entry that gets stock back shows again; its expiry = the soonest still in stock.
   if (stock && diff !== 0) {
     const soonest = await soonestExpiry(row.location_id, row.product_id, transaction)
-    await stock.update({ qty: next, expiry_date: soonest, ...(stock.deleted_at && next > 0 ? { deleted_at: null } : {}) }, { transaction })
+    const product = await Product.findByPk(row.product_id, { transaction })
+    const split = moveSplit(product, { qty: current, looseQty: stock.loose_qty, delta: diff, looseDelta })
+    // The movement's own loose units follow (see looseOfShift).
+    const lots = movementLots(row)
+    if (looseDelta !== undefined && lots.length) {
+      const loose = looseOfMovement(lots) + looseDelta
+      await row.update({ lots: lots.map((lot, index) => ({ ...lot, loose: index ? 0 : loose })) }, { transaction })
+    }
+    await stock.update({ qty: next, loose_qty: split.loose_qty, expiry_date: soonest, ...(stock.deleted_at && next > 0 ? { deleted_at: null } : {}) }, { transaction })
   }
   if (diff !== 0) {
     await StockMovement.increment(

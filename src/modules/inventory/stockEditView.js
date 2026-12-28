@@ -9,6 +9,7 @@ import { StockLot } from "../catalog/stockLot.model.js"
 import { Store } from "../stores/store.model.js"
 import { lotsByStock, publicLot } from "../catalog/stockLots.service.js"
 import { isLowStock, thresholdUnit } from "../catalog/stockThreshold.js"
+import { splitStock } from "../../shared/utils/packSplit.util.js"
 import { movementLot } from "./movementLot.js"
 
 /*
@@ -106,6 +107,7 @@ export async function stockEditRows(pairs) {
     const parent = item?.parent_product_id ? parents.get(item.parent_product_id) : null
     const qty = Number(row.qty)
     const isPack = Boolean(item?.is_pack_product)
+    const split = splitStock(item, qty, row.loose_qty)
     const packSize = isPack ? Number(item.pack_size) || null : null
     // The store's own level here, else the one set on the product (variant, then its product).
     const threshold = num(row.low_stock_threshold ?? item?.low_stock_threshold ?? parent?.low_stock_threshold)
@@ -114,8 +116,8 @@ export async function stockEditRows(pairs) {
       product: product(row.product_id),
       qty,
       pack_size: packSize,
-      number_of_packs: packSize >= 2 ? Math.floor(qty / packSize) : null,
-      loose_units: packSize >= 2 ? Math.round((qty - Math.floor(qty / packSize) * packSize) * 10000) / 10000 : null,
+      number_of_packs: split?.packs ?? null,
+      loose_units: split?.loose ?? null,
       sell_loose: isPack ? Boolean(item.sell_loose) : null,
       // The soonest expiry still in stock; each lot keeps its own (lots, soonest first).
       expiry_date: row.expiry_date || null,

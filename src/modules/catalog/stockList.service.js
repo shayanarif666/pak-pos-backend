@@ -7,6 +7,7 @@ import { qtyForThreshold, thresholdUnit } from "./stockThreshold.js"
 import { Location } from "../locations/location.model.js"
 import { Supplier } from "../inventory/supplier.model.js"
 import { AppError } from "../../shared/errors/AppError.js"
+import { splitStock } from "../../shared/utils/packSplit.util.js"
 
 /*
  * GET /products/stock: the stock of every product, with its lots. One entry = one product, shown once:
@@ -52,12 +53,10 @@ export function stockStatus(qty, threshold) {
   return "ok"
 }
 
-/** { number_of_packs, loose_items } of a qty of a pack product (whole packs and what is left over); both null otherwise. */
-function packCountsOf(qty, product) {
-  const size = Number(product.pack_size)
-  if (!(product.is_pack_product && size >= 2)) return { number_of_packs: null, loose_items: null }
-  const packs = Math.floor(Number(qty) / size)
-  return { number_of_packs: packs, loose_items: round4(Number(qty) - packs * size) }
+/** { number_of_packs, loose_items } of a pack product's stock (sealed packs and loose units); both null otherwise. */
+function packCountsOf(stock, product) {
+  const split = splitStock(product, stock.qty, stock.loose_qty)
+  return { number_of_packs: split?.packs ?? null, loose_items: split?.loose ?? null }
 }
 
 /** What a stock row says about how the thing is sold: pack or not, and whether single units are sold too. */
@@ -186,7 +185,7 @@ export async function listStockRows(scope, query = {}) {
         location: { id: location?.location_id_int ?? stock.location_id_int, name: location?.name || null },
         qty,
         pack_size: product.is_pack_product && Number(product.pack_size) >= 2 ? Number(product.pack_size) : null,
-        ...packCountsOf(qty, product),
+        ...packCountsOf(stock, product),
         // In packs for a pack-only product, else in units (piece / gram / kg): see low_stock_unit.
         low_stock_threshold: threshold == null ? null : round4(threshold),
         low_stock_unit: thresholdUnit(product),

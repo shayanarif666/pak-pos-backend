@@ -23,6 +23,7 @@ export const StockTransferItem = sequelize.define(
     received_at: { type: DataTypes.DATE, allowNull: true },
     received_by: uuidCol(true),
     // The lots this line left from (and arrived as): [{ lot_id, lot_number, qty, expiry_date }].
+    // A pack product: the first lot also has loose_units, how much of the whole line left as loose units.
     lots: { type: DataTypes.JSON, allowNull: true },
     // When the qty left the source (set when the transfer is created; the stock is back at the
     // source again when the line is cancelled). null = an older transfer: the source gives it up

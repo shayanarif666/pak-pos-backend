@@ -32,7 +32,7 @@ import {
   viewerLocationId,
 } from "./category.service.js"
 import { ProductLocation } from "./catalogLocation.model.js"
-import { toItemQty } from "../../shared/utils/stockUnit.util.js"
+import { packSizeOf, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
 import { applyStockDelta, loadLocation } from "./productStock.service.js"
 import { ownDiscountOf } from "./variantDiscount.js"
 import { freeBarcode } from "../../shared/utils/barcode.util.js"
@@ -156,6 +156,24 @@ async function stockScopeColumns(storeId, stock_scope, stock_location_ids, soldI
 }
 
 /**
+ * Packs + loose units sent with a qty must add up to it: checked before anything is saved (product =
+ * the product or variant as it will be).
+ */
+function assertStockRows(product, rows, label) {
+  for (const row of rows || []) {
+    if (row.number_of_packs !== undefined || row.loose_units !== undefined) stockInUnits(product, row, label)
+  }
+}
+
+/** The pack fields of a product after an edit. */
+const packAfter = (row, fields) => ({
+  title: fields.title ?? fields.name ?? row?.title,
+  is_pack_product: fields.is_pack_product ?? row?.is_pack_product,
+  pack_size: fields.pack_size ?? row?.pack_size,
+  sell_loose: fields.sell_loose ?? row?.sell_loose,
+})
+
+/**
  * Stock of one sellable product (a variant, or a product without variants) per location.
  * - mode "opening" (create, a new variant, a new stock location): each qty is added as
  *   stock_in / opening_balance; every stock location gets a stock row (qty 0 when none was sent).
@@ -176,15 +194,15 @@ async function applyProductStock({ store, target, rows, held, actor, mode, warni
       warnings.push(`${label}: location ${ref ?? "(none)"} does not hold this product's stock, skipped`)
       continue
     }
-    // stock_unit pack: qty is whole packs; stock is kept in loose items (packs × pack_size).
-    let qty
+    // Stock is kept in units: packs × pack_size + loose units, or qty (whole packs with stock_unit pack).
+    let sent
     try {
-      qty = toItemQty(target, Number(row.qty), row.stock_unit)
+      sent = stockInUnits(target, row, label)
     } catch (err) {
       warnings.push(`${label}: ${err.message}, skipped`)
       continue
     }
-    wanted.set(location.id, { location, qty, expiry_date: row.expiry_date })
+    wanted.set(location.id, { location, ...sent, expiry_date: row.expiry_date })
   }
   const entries =
     mode === "opening" ? held.map((location) => wanted.get(location.id) || { location, qty: 0 }) : [...wanted.values()]
@@ -211,6 +229,8 @@ async function applyProductStock({ store, target, rows, held, actor, mode, warni
           reason: mode === "count" ? "count" : "opening_balance",
           reason_note: mode === "count" ? `Stock count of ${target.title}` : `Opening stock of ${target.title}`,
           staff_id: actor?.id || null,
+          // The loose units counted (left out = whole packs first).
+          ...(entry.loose === undefined ? {} : { loose_target: entry.loose }),
           ...(entry.expiry_date ? { expiry_date: entry.expiry_date } : {}),
         },
         { transaction }
@@ -335,13 +355,6 @@ function deriveHasDiscount(explicit, type, value) {
   return Boolean(type) && value != null
 }
 
-function numberOfPacks(qty, packSize) {
-  const size = Number(packSize)
-  const amount = Number(qty)
-  if (!size || size < 2 || Number.isNaN(amount)) return null
-  return Math.floor(amount / size)
-}
-
 export function expiryStatus(expiryDate, warningDays, criticalDays) {
   if (!expiryDate) return "ok"
   const today = new Date()
@@ -365,6 +378,7 @@ function publicStock(row, product) {
   const qty = Number(row.qty)
   const threshold = row.low_stock_threshold ?? product?.low_stock_threshold
   const location = row.Location || null
+  const split = splitStock(product, qty, row.loose_qty)
   return {
     id: row.id,
     location_id: row.location_id,
@@ -379,7 +393,9 @@ function publicStock(row, product) {
     // The threshold is in packs for a pack-only product, else in units (see stockThreshold.js).
     low_stock_unit: thresholdUnit(product),
     is_low: isLowStock(qty, threshold, product),
-    number_of_packs: numberOfPacks(qty, product?.pack_size),
+    // Sealed packs and loose units (null when it is not a pack product).
+    number_of_packs: split?.packs ?? null,
+    loose_units: split?.loose ?? null,
     // Its lots, soonest expiry first: [{ id (lot number), qty, expiry_date, days_left, expiry_status, received_at, source }].
     ...(row._lots ? { lots: row._lots.map((lot) => publicLot(lot)) } : {}),
     ...publicVisibility(row),
@@ -690,9 +706,9 @@ function productSummary(store, product, stocks) {
   const salesTaxOn = store?.sales_tax_enabled !== false && Number(tax.sales_tax_amount) > 0
 
   const qty = money(stocks.reduce((sum, row) => sum + Number(row.qty || 0), 0))
-  const packSize = Number(product.pack_size || 0)
-  const isPack = Boolean(product.is_pack_product) && packSize >= 2
-  const packs = isPack ? Math.floor(qty / packSize) : null
+  const packSize = packSizeOf(product)
+  const isPack = packSize != null
+  const packs = isPack ? stocks.reduce((sum, row) => sum + Number(row.number_of_packs || 0), 0) : null
   const unitsInPacks = isPack ? packs * packSize : qty
 
   return {
@@ -871,6 +887,8 @@ export async function createProduct(store, input, actor = null) {
     if (fields.selling_price == null && !fields.is_pack_product) fields.selling_price = first.selling_price ?? 0
   }
   assertPackRules(fields)
+  if (variants?.length) for (const variant of variants) assertStockRows(variant, variant.stock, `variant ${variant.name}`)
+  else assertStockRows(fields, stock, "stock")
   const slug = await ensureUniqueSlug(fields.title, async (candidate) => {
     const existing = await Product.findOne({
       where: { store_id: store.id, slug: candidate },
@@ -1104,6 +1122,11 @@ export async function updateProduct(storeId, id, input, actor = null) {
   const { location_ids, variants, stock_location_id, stock, stock_scope, stock_location_ids, ...fields } =
     productScopeForActor(actor, input, { creating: false })
   assertPackRules(fields, product)
+  if (!product.has_variants && !variants?.length) assertStockRows(packAfter(product, fields), stock, "stock")
+  for (const variant of variants || []) {
+    const row = variant.ref ? (product.variants || []).find((own) => own.id === variant.ref || String(own.variant_number) === variant.ref) : null
+    assertStockRows(packAfter(row, variant), variant.stock, `variant ${variant.name || variant.ref}`)
+  }
   const patch = { ...fields }
   // With variants the product's own level stays 0: send low_stock_threshold on each variant.
   if (fields.low_stock_threshold !== undefined && (product.has_variants || variants?.length)) patch.low_stock_threshold = 0
@@ -1500,4 +1523,4 @@ export async function getPublicProduct(slug, id) {
   return publicWebProduct(product)
 }
 
-export { publicProduct, publicStock, numberOfPacks }
+export { publicProduct, publicStock }
