@@ -2,7 +2,7 @@ import { AppError } from "../../shared/errors/AppError.js"
 import { STOCK_MOVEMENT_REASON } from "../../db/enums.js"
 import { parseCatalogVisibility } from "../../db/channelVisibility.js"
 import { staffRefFrom } from "../../shared/utils/staff.util.js"
-import { parseStockUnit } from "../../shared/utils/stockUnit.util.js"
+import { parseCount, parseStockUnit } from "../../shared/utils/stockUnit.util.js"
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -41,7 +41,21 @@ function signedQty(movement_type, value, label) {
 /** stock_unit unit was sent: loose units move. Left out = whole packs first, then loose units. */
 const saysUnits = (value) => String(value ?? "").trim().toLowerCase() === "unit"
 
-/** stock: [{ location_id, qty, stock_unit?, expiry_date? }] → one unit per location (stock_unit unit | pack). */
+/**
+ * What one row moves: number_of_packs + loose_units of a pack product (qty = their total, checked in
+ * stockInUnits; stock_in / stock_out only), or qty with its stock_unit.
+ */
+function amountOf(entry, movement_type, label) {
+  const number_of_packs = parseCount(entry, "number_of_packs", label, { integer: true })
+  const loose_units = parseCount(entry, "loose_units", label)
+  if (number_of_packs === undefined && loose_units === undefined) {
+    return { qty: signedQty(movement_type, entry.qty, `${label}.qty`), stock_unit: parseStockUnit(entry.stock_unit, `${label}.stock_unit`), loose: saysUnits(entry.stock_unit) }
+  }
+  if (movement_type === "adjustment") throw new AppError(`${label}: an adjustment takes qty (+ adds, - takes away), not number_of_packs / loose_units`, 400)
+  return { packs: { number_of_packs, loose_units, qty: parseCount(entry, "qty", label) }, sign: movement_type === "stock_out" ? -1 : 1 }
+}
+
+/** stock: [{ location_id, qty | number_of_packs + loose_units, stock_unit?, expiry_date? }] → one unit per location (stock_unit unit | pack). */
 function stockUnits(list, movement_type, label, variant = null) {
   if (!Array.isArray(list) || !list.length) throw new AppError(`${label} must be a non-empty array of { location_id, qty }`, 400)
   return list.map((entry, index) => {
@@ -54,9 +68,7 @@ function stockUnits(list, movement_type, label, variant = null) {
     return {
       variant,
       location: location == null || location === "" ? null : String(location).trim(),
-      qty: signedQty(movement_type, entry.qty, `${at}.qty`),
-      stock_unit: parseStockUnit(entry.stock_unit, `${at}.stock_unit`),
-      loose: saysUnits(entry.stock_unit),
+      ...amountOf(entry, movement_type, at),
       expiry_date: parseExpiry(entry.expiry_date, `${at}.expiry_date`),
       // The lot to take from / add to (its number); left out: stock in = the lot of its expiry date,
       // stock out = the lot that expires first.

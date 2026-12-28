@@ -11,6 +11,16 @@ export function parseStockUnit(value, label) {
   return unit
 }
 
+/** One count of a stock row (qty, number_of_packs, loose_units): a number >= 0, or undefined when not sent. */
+export function parseCount(entry, key, label, { integer = false } = {}) {
+  if (entry[key] == null || entry[key] === "") return undefined
+  const value = Number(entry[key])
+  if (Number.isNaN(value) || value < 0 || (integer && !Number.isInteger(value))) {
+    throw new AppError(`${label}.${key} must be a ${integer ? "whole " : ""}number >= 0`, 400)
+  }
+  return value
+}
+
 /** The qty in loose items: packs × pack_size for stock_unit "pack" (pack products only). */
 export function toItemQty(product, qty, stockUnit) {
   if (stockUnit !== "pack") return qty

@@ -1,7 +1,7 @@
 import { AppError } from "../../shared/errors/AppError.js"
 import { parseCatalogVisibility } from "../../db/channelVisibility.js"
 import { parseLocationScope } from "../../shared/utils/locationScope.util.js"
-import { parseStockUnit } from "../../shared/utils/stockUnit.util.js"
+import { parseCount, parseStockUnit } from "../../shared/utils/stockUnit.util.js"
 import { DISCOUNT_APPLIES_TO, DISCOUNT_TYPE, PRODUCT_UNIT, TAX_AMOUNT_TYPE } from "../../db/enums.js"
 
 /**
@@ -293,14 +293,7 @@ function parseStockRows(row, label) {
     const location = entry.location_id ?? entry.locationId
     if (location == null || location === "") throw new AppError(`${at}.location_id is required`, 400)
     if (!REF_RE.test(String(location).trim())) throw new AppError(`${at}.location_id must be a location number or UUID`, 400)
-    const count = (key, { integer = false } = {}) => {
-      if (entry[key] == null || entry[key] === "") return undefined
-      const value = Number(entry[key])
-      if (Number.isNaN(value) || value < 0 || (integer && !Number.isInteger(value))) {
-        throw new AppError(`${at}.${key} must be a ${integer ? "whole " : ""}number >= 0`, 400)
-      }
-      return value
-    }
+    const count = (key, options) => parseCount(entry, key, at, options)
     const number_of_packs = count("number_of_packs", { integer: true })
     const loose_units = count("loose_units")
     const qty = count("qty")

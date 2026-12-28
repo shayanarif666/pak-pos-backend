@@ -26,7 +26,7 @@ import {
 } from "../catalog/productStock.service.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { toItemQty } from "../../shared/utils/stockUnit.util.js"
-import { moveSplit, splitStock } from "../../shared/utils/packSplit.util.js"
+import { moveSplit, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
 
 const movementInclude = [
   { model: Store, attributes: ["id", "name"] },
@@ -162,8 +162,19 @@ export async function createMovements(actor, fields) {
       }
       if (!byRef.has(location.id)) throw new AppError(`${product.title} is not sold at ${location.name}`, 400)
       // stock_unit pack: unit.qty is whole packs of a pack product, moved as packs × pack_size items.
-      const qty = toItemQty(target, unit.qty, unit.stock_unit)
-      created.push(await moveOne(actor, target, location, { ...fields, qty, loose_delta: unit.loose ? qty : undefined, expiry_date: unit.expiry_date, lot_id: unit.lot }))
+      // number_of_packs + loose_units: both move at once, as one movement.
+      let qty
+      let loose_delta
+      if (unit.packs) {
+        const sent = stockInUnits(target, unit.packs)
+        if (!sent.qty) throw new AppError("Send number_of_packs or loose_units above 0", 400)
+        qty = unit.sign * sent.qty
+        loose_delta = sent.loose === undefined ? undefined : unit.sign * sent.loose
+      } else {
+        qty = toItemQty(target, unit.qty, unit.stock_unit)
+        loose_delta = unit.loose ? qty : undefined
+      }
+      created.push(await moveOne(actor, target, location, { ...fields, qty, loose_delta, expiry_date: unit.expiry_date, lot_id: unit.lot }))
     } catch (err) {
       failed.push({
         variant_id: unit.variant ? (/^\d+$/.test(unit.variant) ? Number(unit.variant) : unit.variant) : null,
