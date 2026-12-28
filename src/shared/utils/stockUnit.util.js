@@ -11,12 +11,12 @@ export function parseStockUnit(value, label) {
   return unit
 }
 
-/** One count of a stock row (qty, number_of_packs, loose_units): a number >= 0, or undefined when not sent. */
-export function parseCount(entry, key, label, { integer = false } = {}) {
+/** One count of a stock row (qty, number_of_packs, loose_units): a number >= 0 (signed: + or -), or undefined when not sent. */
+export function parseCount(entry, key, label, { integer = false, signed = false } = {}) {
   if (entry[key] == null || entry[key] === "") return undefined
   const value = Number(entry[key])
-  if (Number.isNaN(value) || value < 0 || (integer && !Number.isInteger(value))) {
-    throw new AppError(`${label}.${key} must be a ${integer ? "whole " : ""}number >= 0`, 400)
+  if (Number.isNaN(value) || (value < 0 && !signed) || (integer && !Number.isInteger(value))) {
+    throw new AppError(`${label}.${key} must be a ${integer ? "whole " : ""}number${signed ? "" : " >= 0"}`, 400)
   }
   return value
 }

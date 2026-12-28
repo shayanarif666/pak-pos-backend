@@ -18,7 +18,9 @@ const MANUAL_REASONS = STOCK_MOVEMENT_REASON.filter(
 const REF_RE = /^([1-9][0-9]*|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 
 function parseExpiry(value, label) {
-  if (value === undefined || value === null || value === "") return undefined
+  // null = it has no expiry date (a lot of its own); left out = not said (the latest lot).
+  if (value === null) return null
+  if (value === undefined || value === "") return undefined
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) throw new AppError(`${label} is invalid`, 400)
   return date
@@ -43,16 +45,16 @@ const saysUnits = (value) => String(value ?? "").trim().toLowerCase() === "unit"
 
 /**
  * What one row moves: number_of_packs + loose_units of a pack product (qty = their total, checked in
- * stockInUnits; stock_in / stock_out only), or qty with its stock_unit.
+ * stockInUnits; an adjustment gives the differences, each with its sign), or qty with its stock_unit.
  */
 function amountOf(entry, movement_type, label) {
-  const number_of_packs = parseCount(entry, "number_of_packs", label, { integer: true })
-  const loose_units = parseCount(entry, "loose_units", label)
+  const signed = movement_type === "adjustment"
+  const number_of_packs = parseCount(entry, "number_of_packs", label, { integer: true, signed })
+  const loose_units = parseCount(entry, "loose_units", label, { signed })
   if (number_of_packs === undefined && loose_units === undefined) {
     return { qty: signedQty(movement_type, entry.qty, `${label}.qty`), stock_unit: parseStockUnit(entry.stock_unit, `${label}.stock_unit`), loose: saysUnits(entry.stock_unit) }
   }
-  if (movement_type === "adjustment") throw new AppError(`${label}: an adjustment takes qty (+ adds, - takes away), not number_of_packs / loose_units`, 400)
-  return { packs: { number_of_packs, loose_units, qty: parseCount(entry, "qty", label) }, sign: movement_type === "stock_out" ? -1 : 1 }
+  return { packs: { number_of_packs, loose_units, qty: parseCount(entry, "qty", label, { signed }) }, sign: movement_type === "stock_out" ? -1 : 1 }
 }
 
 /** stock: [{ location_id, qty | number_of_packs + loose_units, stock_unit?, expiry_date? }] → one unit per location (stock_unit unit | pack). */

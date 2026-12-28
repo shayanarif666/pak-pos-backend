@@ -167,14 +167,16 @@ export async function createMovements(actor, fields) {
       let loose_delta
       if (unit.packs) {
         const sent = stockInUnits(target, unit.packs)
-        if (!sent.qty) throw new AppError("Send number_of_packs or loose_units above 0", 400)
+        // A count can find a pack opened: the total stays, the packs and loose units change (no movement).
+        const opened = fields.movement_type === "adjustment" && sent.loose
+        if (!sent.qty && !opened) throw new AppError("Send number_of_packs or loose_units above 0", 400)
         qty = unit.sign * sent.qty
         loose_delta = sent.loose === undefined ? undefined : unit.sign * sent.loose
       } else {
         qty = toItemQty(target, unit.qty, unit.stock_unit)
         loose_delta = unit.loose ? qty : undefined
       }
-      created.push(await moveOne(actor, target, location, { ...fields, qty, loose_delta, expiry_date: unit.expiry_date, lot_id: unit.lot }))
+      created.push(await moveOne(actor, target, location, { ...fields, qty, loose_delta, expiry_date: qty ? unit.expiry_date : undefined, lot_id: unit.lot }))
     } catch (err) {
       failed.push({
         variant_id: unit.variant ? (/^\d+$/.test(unit.variant) ? Number(unit.variant) : unit.variant) : null,
