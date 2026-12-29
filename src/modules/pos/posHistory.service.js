@@ -411,6 +411,22 @@ export async function customerPayments(req) {
   if (customerRef) where.customer_id = await idOf(Customer, "customer_number", scope.store_id, customerRef, "Customer")
   const batchRef = queryRef(req.query, "batchId", "batch_id")
   if (batchRef) where.batch_id = await idOf(RegisterSession, "session_number", scope.store_id, batchRef, "Batch")
+  // q: the payment number (2 or #2), or a text in the customer's name / phone or in the note.
+  const search = queryRef(req.query, "q")
+  if (search) {
+    const like = `%${search}%`
+    const found = await Customer.findAll({
+      where: { store_id: scope.store_id, [Op.or]: [{ name: { [Op.like]: like } }, { phone: { [Op.like]: like } }] },
+      attributes: ["id"],
+      raw: true,
+    })
+    const number = /^#?([0-9]{1,9})$/.exec(search)?.[1]
+    where[Op.or] = [
+      { customer_id: { [Op.in]: found.map((row) => row.id) } },
+      { note: { [Op.like]: like } },
+      ...(number ? [{ payment_number: Number(number) }] : []),
+    ]
+  }
   const [{ rows, count }, sums] = await Promise.all([
     CustomerCreditEntry.findAndCountAll({ where, order: [["paid_at", "DESC"], ["payment_number", "DESC"]], limit: pageInfo.limit, offset: pageInfo.offset }),
     CustomerCreditEntry.findAll({
@@ -840,7 +856,8 @@ export async function batches(req) {
   }
   const { rows, count } = await RegisterSession.findAndCountAll({
     where,
-    order: [["opened_at", "DESC"]],
+    // The number settles batches opened at the same moment, so no page repeats or misses one.
+    order: [["opened_at", "DESC"], ["session_number", "DESC"]],
     limit: pageInfo.limit,
     offset: pageInfo.offset,
   })

@@ -79,7 +79,9 @@ export function parsePatchStaff(body) {
   if (body.name !== undefined) patch.name = requireString(body, "name")
   if (body.email !== undefined) patch.email = requireString(body, "email").toLowerCase()
   if (body.phone !== undefined) patch.phone = optionalString(body, "phone")
-  // The password is not edited here: staff reset it with POST /auth/forgot-password.
+  // The password is not edited here (staff reset it with POST /auth/forgot-password), except with role
+  // manager: a cashier has none, so one who becomes a manager is given it.
+  if (body.role === "manager" && body.password) patch.password = requireString(body, "password", { min: 6, max: 128 })
   if (body.pin !== undefined) patch.pin = requirePin(body, "pin")
   if (body.location_id !== undefined) {
     // The location number (e.g. 1) or its UUID.
