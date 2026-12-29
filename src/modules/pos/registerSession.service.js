@@ -398,7 +398,10 @@ const METHOD_FIELD = {
   easypaisa: "easypaisa_sales",
 }
 
-export async function applySessionSale(session, { payments, total, reverse = false }, { transaction }) {
+export async function applySessionSale(batch, { payments, total, reverse = false }, { transaction }) {
+  if (!batch) return
+  // The latest saved figures, locked: another sale or a pay in on this batch at the same moment waits.
+  const session = await RegisterSession.findByPk(batch.id, { transaction, lock: transaction?.LOCK?.UPDATE })
   if (!session) return
   const sign = reverse ? -1 : 1
   const patch = {
