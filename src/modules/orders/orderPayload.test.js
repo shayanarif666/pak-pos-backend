@@ -21,10 +21,37 @@ test("an order discount is a share of the lines' totals together", () => {
   assert.equal(fixed.order_discount.amount, 100)
 })
 
-test("the split payment pays the bill, only the surcharge that is on is charged", () => {
+test("the split payment: each method pays its part of the tax at its own rate, no surcharge", () => {
   const input = parseOrderV2(clone(SAMPLE_ORDERS[2]))
   assert.equal(input.payment_method, "mixed")
-  assert.deepEqual(input.payments.map((row) => row.surcharge_amount), [160, 0])
+  assert.deepEqual(input.payments.map((row) => [row.bill_share, row.tax_amount, row.surcharge_amount]), [[501, 129.03, 0], [334, 48.62, 0]])
+  assert.deepEqual(input.items[0].priced.taxes[0].by_method.map((row) => [row.method, row.value, row.amount]), [["cash", 18, 100.98], ["card", 8, 29.92]])
+})
+
+test("the samples' own figures agree: lines, by_method, payments and summary", () => {
+  const near = (a, b, slack = 0.011) => assert.ok(Math.abs(a - b) <= slack, `${a} is not ${b}`)
+  const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0)
+  for (const { order_items, payments, summary } of SAMPLE_ORDERS) {
+    for (const line of order_items) {
+      near(line.gross_amount - line.discount_amount, line.subtotal)
+      near(sum(line.taxes, (tax) => tax.amount), line.tax_amount)
+      near(line.subtotal + line.tax_amount, line.total)
+      for (const tax of line.taxes) {
+        if (!tax.by_method) near((line.subtotal * tax.value) / 100, tax.amount)
+        else {
+          near(sum(tax.by_method, (row) => row.amount), tax.amount)
+          near(sum(tax.by_method, (row) => row.taxable), line.subtotal)
+          tax.by_method.forEach((row) => near((row.taxable * row.value) / 100, row.amount))
+        }
+      }
+    }
+    near(sum(order_items, (line) => line.tax_amount), summary.tax_amount)
+    near(sum(payments, (row) => row.tax_amount), summary.tax_amount)
+    near(sum(payments, (row) => row.bill_amount), summary.subtotal - summary.order_discount_amount)
+    // Cash is rounded to the whole rupee.
+    payments.forEach((row) => near(row.bill_amount + row.tax_amount, row.amount, row.method === "cash" ? 0.5 : 0.011))
+    near(sum(payments, (row) => row.amount), summary.total_amount)
+  }
 })
 
 test("two bundles in one order", () => {
@@ -49,8 +76,9 @@ test("every figure is saved as sent, even one that does not add up", () => {
   assert.equal(input.lines_subtotal, 92)
 })
 
-test("a payment's surcharge and amount are saved as sent", () => {
+test("a till not updated yet: its payment surcharge and amount are saved as sent", () => {
   const off = clone(SAMPLE_ORDERS[2])
+  off.payments[0] = { method: "cash", bill_amount: 1000, surcharge_active: true, type: "percentage", value: 16, surcharge_amount: 160, amount: 1160, paid: 1200 }
   off.payments[1].surcharge_amount = 4
   off.payments[1].amount = 54.05
   assert.deepEqual(parseOrderV2(off).payments.map((row) => row.surcharge_amount), [160, 4])

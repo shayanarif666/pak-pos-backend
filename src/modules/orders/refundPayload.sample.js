@@ -1,7 +1,8 @@
 /**
  * The four refunds of the POST /orders/refunds/bulk documentation (they refund the four orders of
  * orderPayload.sample.js): 1) partial, paid cash; 2) partial, paid by card; 3) complete, paid cash, with the order
- * discount; 4) complete, a split payment (cash 1160 + card 50.05). payments[] says how the shopkeeper gave the money back.
+ * discount; 4) complete, a split payment (cash 630 + card 382.62). The tax goes back as it was charged on the sale (the
+ * rate of the method that paid). payments[] says how the shopkeeper gave the money back.
  * The tests parse them and the docs show them.
  */
 export const SAMPLE_REFUNDS = [
@@ -16,9 +17,8 @@ export const SAMPLE_REFUNDS = [
       { order_item_id: 1, qty: 1, gross_amount: 300, discount_amount: 30, subtotal: 270, tax_amount: 48.6, total: 318.6 },
     ],
     order_discount_amount: 0,
-    total_payment_surcharge_refunded: 50.98,
-    total_refunded_amount: 370,
-    payments: [{ method: "cash", amount: 370 }],
+    total_refunded_amount: 319,
+    payments: [{ method: "cash", amount: 319 }],
   },
   {
     local_id: "POS1-R-20261106-0002",
@@ -28,12 +28,11 @@ export const SAMPLE_REFUNDS = [
     reason: "Customer return",
     currency: "PKR",
     refund_items: [
-      { order_item_id: 4, qty: 1, gross_amount: 200, discount_amount: 100, subtotal: 100, tax_amount: 23, total: 123 },
+      { order_item_id: 4, qty: 1, gross_amount: 200, discount_amount: 100, subtotal: 100, tax_amount: 13, total: 113 },
     ],
     order_discount_amount: 0,
-    total_payment_surcharge_refunded: 9.84,
-    total_refunded_amount: 132.84,
-    payments: [{ method: "card", amount: 132.84 }],
+    total_refunded_amount: 113,
+    payments: [{ method: "card", amount: 113 }],
   },
   {
     local_id: "POS1-R-20261107-0001",
@@ -46,9 +45,8 @@ export const SAMPLE_REFUNDS = [
       { order_item_id: 1, qty: 1, gross_amount: 100, discount_amount: 5, subtotal: 95, tax_amount: 17.1, total: 112.1 },
     ],
     order_discount_amount: 11.21,
-    total_payment_surcharge_refunded: 16.14,
-    total_refunded_amount: 117,
-    payments: [{ method: "cash", amount: 117 }],
+    total_refunded_amount: 101,
+    payments: [{ method: "cash", amount: 101 }],
   },
   {
     local_id: "POS1-R-20261107-0002",
@@ -58,14 +56,13 @@ export const SAMPLE_REFUNDS = [
     reason: "Wrong item",
     currency: "PKR",
     refund_items: [
-      { order_item_id: 1, qty: 1, gross_amount: 1100, discount_amount: 165, subtotal: 935, tax_amount: 215.05, total: 1150.05 },
+      { order_item_id: 1, qty: 1, gross_amount: 1100, discount_amount: 165, subtotal: 935, tax_amount: 177.65, total: 1112.65 },
     ],
     order_discount_amount: 100,
-    total_payment_surcharge_refunded: 160,
-    total_refunded_amount: 1210.05,
+    total_refunded_amount: 1012.62,
     payments: [
-      { method: "cash", amount: 1160 },
-      { method: "card", amount: 50.05 },
+      { method: "cash", amount: 630 },
+      { method: "card", amount: 382.62 },
     ],
   },
 ]

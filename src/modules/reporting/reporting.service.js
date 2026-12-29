@@ -50,7 +50,7 @@ const MAX_LIMIT = 200
 export const CARDS = [
   // Basic
   { id: "sales", label: "Sales Summary", level: "basic", about: "Orders, gross and net sales, discounts, tax, payment surcharges, refunds and profit: single values, no lists." },
-  { id: "payments", label: "Payments", level: "basic", about: "Every payment method of the store: what it took, its surcharge and its tax apart, refunds and net." },
+  { id: "payments", label: "Payments", level: "basic", about: "Every payment method of the store: what it took, the tax in it, refunds and net." },
   { id: "batches", label: "Z-Reports", level: "basic", about: "Batches History: every batch of the locations, its takings per method, expected vs counted cash." },
   { id: "top_products", label: "By Products", level: "basic", about: "Every product (and variant) sold, with all its figures, best seller first." },
   { id: "top_categories", label: "By Categories", level: "basic", about: "Every category sold, with all its figures, best seller first." },
@@ -67,7 +67,7 @@ export const CARDS = [
   { id: "sessions", label: "Sessions History", level: "standard", about: "Every staff session of the locations: clock in, clock out and hours worked." },
   // Advanced
   { id: "profit", label: "Profit & Margin", level: "advanced", about: "Net sales, cost, tax and gross profit: single values, no lists." },
-  { id: "tax", label: "Tax Breakdown", level: "advanced", about: "Every tax collected (store, product, variant, category), with its totals. Payment surcharges are in Payments." },
+  { id: "tax", label: "Tax Breakdown", level: "advanced", about: "Every tax collected (store, product, variant, category), with its totals and what each payment method was charged." },
   { id: "comparison", label: "Period Comparison", level: "advanced", about: "These dates against the same number of days just before, with the change." },
   { id: "offers", label: "Discount Performance", level: "advanced", about: "Every discount given (line, order and bundle): orders, units, sales and discount given." },
   { id: "dead_stock", label: "Dead Stock", level: "advanced", about: "Products in stock that did not sell in these dates, with when they last sold." },
@@ -565,7 +565,7 @@ async function buildSection(id, ctx) {
     // Sales Summary and Profit & Margin: single values only (no lists).
     case "sales":
       return salesValues(parts.salesSummary(completed, extras, scopedQuery).totals, { withProfit: levelRank(level) >= levelRank("advanced") })
-    // Payments: every payment method of the store, its surcharge and its tax apart.
+    // Payments: every payment method of the store, the tax in it (and the old surcharges apart).
     case "payments":
       return paymentsSection(actor.store_id, completed, f)
     // Z-Reports: one list, the batches history.
@@ -633,7 +633,7 @@ async function buildSection(id, ctx) {
     }
     case "profit":
       return profitValues(lineKeep ? filterLines(completed, lineKeep) : completed)
-    // Tax Breakdown: one list of the taxes collected (the payment surcharges are in Payments), totals as single values.
+    // Tax Breakdown: one list of the taxes collected (the old payment surcharges are in Payments), totals as single values.
     case "tax": {
       const { rules } = await taxReport(actor.store_id, completed, f)
       const rows = rules.map((rule) => ({

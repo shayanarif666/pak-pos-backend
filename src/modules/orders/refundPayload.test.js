@@ -20,9 +20,11 @@ test("the four sample refunds parse", () => {
 
 test("payments is saved as sent (amount, or the older return_amount); it may be left out", () => {
   const input = parseRefundV2(clone(SAMPLE_REFUNDS[3]))
-  assert.equal(input.surcharge_total, 160)
-  assert.equal(input.total_amount, 1210.05)
-  assert.deepEqual(input.payments.map((row) => [row.method, row.return_amount]), [["cash", 1160], ["card", 50.05]])
+  assert.equal(input.surcharge_total, null)
+  assert.equal(input.total_amount, 1012.62)
+  assert.deepEqual(input.payments.map((row) => [row.method, row.return_amount]), [["cash", 630], ["card", 382.62]])
+  // A sale that had the old payment surcharge: what goes back of it is still taken.
+  assert.equal(parseRefundV2({ ...clone(SAMPLE_REFUNDS[3]), total_payment_surcharge_refunded: 160 }).surcharge_total, 160)
   const older = clone(SAMPLE_REFUNDS[3])
   older.payments = [{ method: "cash", return_amount: 1000 }, { method: "card", return_amount: 210.05 }]
   assert.deepEqual(parseRefundV2(older).payments.map((row) => [row.method, row.return_amount]), [["cash", 1000], ["card", 210.05]])
