@@ -164,10 +164,12 @@ async function resolveManagersForLocations(storeId, locations) {
     where: {
       store_id: storeId,
       role: "manager",
+      deleted_at: null,
     },
+    // Same manager as the dashboard's location list shows (managerOf in dashboardLists.js).
     order: [
       ["is_active", "DESC"],
-      ["created_at", "ASC"],
+      ["user_number", "ASC"],
     ],
   })
 

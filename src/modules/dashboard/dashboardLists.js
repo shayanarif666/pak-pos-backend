@@ -165,6 +165,12 @@ async function locationsWithStaff(storeId, scope, where = {}) {
   return locations.map((location) => ({ location, users: staff.filter((user) => user.location_id === location.id) }))
 }
 
+/** The branch's manager: an active one first, then the lowest number (the one PATCH /locations edits). */
+const managerOf = (users) => {
+  const managers = users.filter((user) => user.role === "manager")
+  return managers.find((user) => user.is_active) || managers[0] || null
+}
+
 const userView = (user, { pin }) => ({
   id: user.user_number,
   name: user.name,
@@ -180,7 +186,7 @@ export const locationLists = asyncHandler(async (req, res) => {
   const { page, limit, offset } = posHistory.pageOf(req.query)
   const all = await locationsWithStaff(scope.store_id, { ...scope, location_id: req.auth?.location_id || req.user.location_id })
   const rows = all.slice(offset, offset + limit).map(({ location, users }) => {
-    const manager = users.find((user) => user.role === "manager")
+    const manager = managerOf(users)
     return {
       id: location.location_id_int,
       name: location.name,
@@ -202,7 +208,7 @@ export const locationOne = asyncHandler(async (req, res) => {
   if (!found) throw new NotFoundError("Location not found")
   const { location, users } = found
   const pin = scope.role === "store_admin"
-  const manager = users.find((user) => user.role === "manager")
+  const manager = managerOf(users)
   return apiResponse(res, 200, "OK", {
     id: location.location_id_int,
     name: location.name,
