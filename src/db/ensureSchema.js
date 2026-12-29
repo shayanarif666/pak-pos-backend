@@ -60,6 +60,7 @@ import * as syncEvents from "./migrations/20261207120000-sync-events.js"
 import * as transferStockOut from "./migrations/20261220120000-transfer-stock-out.js"
 import * as customerSoftDelete from "./migrations/20261220130000-customer-soft-delete.js"
 import * as stockLooseQty from "./migrations/20261228100000-stock-loose-qty.js"
+import * as localIds from "./migrations/20261229120000-local-ids.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -181,6 +182,8 @@ const REQUIRED = [
   customerSoftDelete,
   // product_stocks.loose_qty: sealed packs and loose units of a pack product's stock.
   stockLooseQty,
+  // local_ids: the till's own id of a bulk-created item, so one sent again is not saved twice.
+  localIds,
 ]
 
 export async function ensureSchema() {

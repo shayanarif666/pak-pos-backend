@@ -2,7 +2,7 @@ import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { catalogActor, staffRefFrom } from "../../shared/utils/staff.util.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { getStoreForManager } from "../stores/store.service.js"
-import { bulkStatus, posBulkResponse, extractBulkItems, runBulk } from "../../shared/utils/bulk.util.js"
+import { bulkStatus, posBulkResponse, extractBulkItems, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
 import { parseCreateProduct, parsePatchProduct, parseWeightPatch } from "./product.validation.js"
 import { Product } from "./product.model.js"
 import { Category } from "./category.model.js"
@@ -104,14 +104,18 @@ export const create = asyncHandler(async (req, res) => {
 
 export const createBulk = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
-  const data = await runBulk(extractBulkItems(req.body), async (item) => {
-    const actor = await catalogActor(req, staffRefFrom(item) || staffRefFrom(req.body))
-    return productService.createProduct(store, parseCreateProduct(item), actor)
+  const { local_ids, ...data } = await runBulkOnce(extractBulkItems(req.body), {
+    storeId: req.storeId,
+    kind: "product",
+    create: async (item) => {
+      const actor = await catalogActor(req, staffRefFrom(item) || staffRefFrom(req.body))
+      return productService.createProduct(store, parseCreateProduct(item), actor)
+    },
+    reload: async (saved) => productService.getProductView(await catalogActor(req, null), saved.id, {}, { withSummary: false }),
   })
   if (posShape(req)) {
-    const created = []
-    created.push(...(await posProducts(data.created)))
-    return posBulkResponse(res, data, "Products Created", created)
+    const created = await posProducts(data.created)
+    return posBulkResponse(res, data, "Products Created", withLocalIds(created, local_ids))
   }
   return apiResponse(res, bulkStatus(data), "Bulk products processed", data)
 })

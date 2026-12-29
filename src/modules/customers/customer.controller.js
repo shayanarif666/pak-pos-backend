@@ -1,7 +1,7 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { getStoreForManager } from "../stores/store.service.js"
-import { bulkStatus, extractBulkItems, posBulkResponse, runBulk } from "../../shared/utils/bulk.util.js"
+import { bulkStatus, extractBulkItems, posBulkResponse, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
 import { parseCreateCustomer, parsePatchCustomer } from "./customer.validation.js"
 import { Customer } from "./customer.model.js"
 import { Location } from "../locations/location.model.js"
@@ -34,11 +34,14 @@ export const create = asyncHandler(async (req, res) => {
 
 export const createBulk = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
-  const data = await runBulk(extractBulkItems(req.body), async (item) => {
-    return customerService.createCustomer(store, parseCreateCustomer(item))
+  const { local_ids, ...data } = await runBulkOnce(extractBulkItems(req.body), {
+    storeId: req.storeId,
+    kind: "customer",
+    create: (item) => customerService.createCustomer(store, parseCreateCustomer(item)),
+    reload: (saved) => customerService.getCustomerView(req.storeId, saved.id),
   })
   if (posShape(req)) {
-    return posBulkResponse(res, data, "Customers Successfully Created", data.created.map(posCustomer))
+    return posBulkResponse(res, data, "Customers Successfully Created", withLocalIds(data.created.map(posCustomer), local_ids))
   }
   return apiResponse(res, bulkStatus(data), "Bulk customers processed", data)
 })

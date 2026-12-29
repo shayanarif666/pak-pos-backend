@@ -52,6 +52,7 @@ import { Receipt } from "../modules/payments/receipt.model.js"
 import { Payment } from "../modules/payments/payment.model.js"
 import { Review } from "../modules/reviews/review.model.js"
 import { AuditLog } from "../modules/audit/auditLog.model.js"
+import "../modules/sync/localId.model.js"
 import { Counter } from "../shared/utils/counter.model.js"
 import { registerModelEvents } from "../realtime/modelEvents.js"
 

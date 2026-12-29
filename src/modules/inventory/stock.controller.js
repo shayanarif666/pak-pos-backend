@@ -3,6 +3,7 @@ import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { bulkStatus, posBulkResponse, extractBulkItems, runBulk } from "../../shared/utils/bulk.util.js"
 import { bulkUpdateResponse } from "../../shared/utils/bulkUpdate.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
+import { createOnce, localIdOf } from "../../shared/utils/localId.util.js"
 import { stockEditRows } from "./stockEditView.js"
 import { parseCreateMovement, parsePatchMovement } from "./stock.validation.js"
 import * as stockService from "./stock.service.js"
@@ -33,11 +34,17 @@ async function prepare(req, base, { staff_ref, supplier_ref, ...fields }, fallba
 }
 
 /** The movements of these results (one per lot moved), in the POS shape, in order. */
-async function movementRows(results) {
+async function movementRows(results, { localIds = false } = {}) {
   const ids = results.flatMap((result) => (result.movements?.length ? result.movements : [result.movement]).map((row) => row?.id)).filter(Boolean)
-  const rows = ids.length ? await StockMovement.findAll({ where: { id: ids } }) : []
+  // paranoid false: one sent again (local_id) after it was deleted is still answered with what was saved.
+  const rows = ids.length ? await StockMovement.findAll({ where: { id: ids }, paranoid: false }) : []
   const byId = new Map(rows.map((row) => [row.id, row]))
-  return posStockMovements(ids.map((id) => byId.get(id)).filter(Boolean))
+  const found = ids.filter((id) => byId.has(id))
+  const views = await posStockMovements(found.map((id) => byId.get(id)))
+  if (!localIds) return views
+  // Every movement an item made carries that item's local_id.
+  const localIdOfRow = new Map(results.flatMap((result) => [...(result.movements || []), result.movement].filter(Boolean).map((row) => [row.id, result.local_id])))
+  return views.map((view, index) => ({ ...view, local_id: localIdOfRow.get(found[index]) ?? null }))
 }
 
 export const list = asyncHandler(async (req, res) => {
@@ -70,6 +77,14 @@ function movementActor(req) {
   }
 }
 
+/** Part of an item with a local_id could not be saved: none of it is (rows = what failed and why). */
+class ItemFailed extends Error {
+  constructor(rows) {
+    super(rows[0].message)
+    this.rows = rows
+  }
+}
+
 export const createBulk = asyncHandler(async (req, res) => {
   // locationId once next to items[] (any role; a manager / cashier only their own).
   const location = await bulkLocation(req)
@@ -79,29 +94,43 @@ export const createBulk = asyncHandler(async (req, res) => {
   // staff_id may be sent once next to items[] or on each movement.
   const fallbackStaff = req.body?.staff_id ?? req.body?.staffId ?? null
   // Each item is one product; it may move several variants / locations (one movement each).
-  // A failed variant / location is listed in failed[] with the item's index; the rest still save.
+  // A failed variant / location is listed in failed[] with the item's index; the rest still save —
+  // but an item with a local_id is saved whole or not at all, so it can safely be sent again.
   const items = extractBulkItems(req.body)
   const moved = []
   const failed = []
   for (let index = 0; index < items.length; index += 1) {
     try {
-      const { actor, fields } = await prepare(
-        req,
-        base,
-        parseCreateMovement(items[index]),
-        fallbackStaff == null ? null : String(fallbackStaff)
-      )
-      const result = await stockService.createMovements(actor, fields)
-      moved.push(...result.created)
+      const { local_id, result } = await createOnce({
+        storeId: base.store_id,
+        kind: "stock_movement",
+        item: items[index],
+        create: async () => {
+          const { actor, fields } = await prepare(
+            req,
+            base,
+            parseCreateMovement(items[index]),
+            fallbackStaff == null ? null : String(fallbackStaff)
+          )
+          const result = await stockService.createMovements(actor, fields)
+          if (result.failed.length && localIdOf(items[index])) throw new ItemFailed(result.failed)
+          return result
+        },
+      })
+      moved.push(...result.created.map((row) => ({ ...row, local_id })))
       failed.push(...result.failed.map((row) => ({ index, ...row })))
     } catch (err) {
+      if (err instanceof ItemFailed) {
+        failed.push(...err.rows.map((row) => ({ index, ...row })))
+        continue
+      }
       failed.push({ index, message: err.message || "Failed", status: err.statusCode || err.status || 400 })
     }
   }
   const data = { created: moved, failed, created_count: moved.length, failed_count: failed.length }
   if (posShape(req)) {
     // Every created movement in one query, shaped together.
-    return posBulkResponse(res, data, "Stock Movement Created", await movementRows(moved))
+    return posBulkResponse(res, data, "Stock Movement Created", await movementRows(moved, { localIds: true }))
   }
   const created = moved.map(({ summary: _summary, ...row }) => row)
   return apiResponse(res, bulkStatus(data), "Bulk stock movements processed", { ...data, created })

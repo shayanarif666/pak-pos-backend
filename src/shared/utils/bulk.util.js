@@ -1,5 +1,6 @@
 import { AppError } from "../errors/AppError.js"
 import { batchEvents } from "../../realtime/publish.js"
+import { createOnce } from "./localId.util.js"
 
 export function extractBulkItems(body) {
   const items = Array.isArray(body) ? body : body?.items
@@ -13,6 +14,19 @@ export async function runBulk(items, handler) {
   // Real-time sync: the items' events go out merged (one per kind), not one per item.
   return batchEvents(() => runItems(items, handler))
 }
+
+/**
+ * runBulk for a bulk create whose items may carry a local_id (the till's own id): one sent again
+ * returns the saved record instead of a second one (createOnce). kind: what is created.
+ * local_ids: the local_id of each created row, in order (null when none was sent).
+ */
+export async function runBulkOnce(items, { storeId, kind, create, reload }) {
+  const data = await runBulk(items, (item, index) => createOnce({ storeId, kind, item, create: () => create(item, index), reload }))
+  return { ...data, created: data.created.map((row) => row.result), local_ids: data.created.map((row) => row.local_id) }
+}
+
+/** The reply rows with the local_id each was sent with (null = none). */
+export const withLocalIds = (rows, localIds) => rows.map((row, index) => ({ ...row, local_id: localIds[index] ?? null }))
 
 async function runItems(items, handler) {
   const created = []

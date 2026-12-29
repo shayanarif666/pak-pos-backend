@@ -1,7 +1,7 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { getStoreForManager } from "../stores/store.service.js"
-import { bulkStatus, extractBulkItems, posBulkResponse, runBulk } from "../../shared/utils/bulk.util.js"
+import { bulkStatus, extractBulkItems, posBulkResponse, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
 import { parseCreateSupplier, parsePatchSupplier } from "./supplier.validation.js"
 import { Supplier } from "./supplier.model.js"
 import { bulkUpdateResponse, runBulkUpdate } from "../../shared/utils/bulkUpdate.util.js"
@@ -32,11 +32,14 @@ export const create = asyncHandler(async (req, res) => {
 
 export const createBulk = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
-  const data = await runBulk(extractBulkItems(req.body), async (item) => {
-    return supplierService.createSupplier(store, parseCreateSupplier(item), req.user)
+  const { local_ids, ...data } = await runBulkOnce(extractBulkItems(req.body), {
+    storeId: req.storeId,
+    kind: "supplier",
+    create: (item) => supplierService.createSupplier(store, parseCreateSupplier(item), req.user),
+    reload: (saved) => supplierService.getSupplierView(req.storeId, saved.id),
   })
   if (posShape(req)) {
-    return posBulkResponse(res, data, "Supplier Created", data.created.map(posSupplier))
+    return posBulkResponse(res, data, "Supplier Created", withLocalIds(data.created.map(posSupplier), local_ids))
   }
   return apiResponse(res, bulkStatus(data), "Bulk suppliers processed", data)
 })

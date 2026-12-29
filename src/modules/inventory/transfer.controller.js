@@ -3,7 +3,7 @@ import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import * as transferService from "./transfer.service.js"
 import { resolveStaff } from "../../shared/utils/staff.util.js"
 import { posTransfer, posTransfers } from "../pos/posResponses.js"
-import { bulkStatus, posBulkResponse, extractBulkItems, runBulk } from "../../shared/utils/bulk.util.js"
+import { bulkStatus, posBulkResponse, extractBulkItems, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
 import { parseCreateTransfer, parsePatchTransfer, parseReceive } from "./transfer.validation.js"
 import * as posHistory from "../pos/posHistory.service.js"
 import { StockTransfer } from "./stockTransfer.model.js"
@@ -53,14 +53,19 @@ export const cancel = asyncHandler(async (req, res) => {
 export const createBulk = asyncHandler(async (req, res) => {
   // staff_id may be sent once next to items[] or on each transfer.
   const fallbackStaff = req.body?.staff_id ?? req.body?.staffId ?? null
-  const data = await runBulk(extractBulkItems(req.body), async (item) => {
-    const { staff_ref, ...fields } = parseCreateTransfer(item)
-    const ref = staff_ref ?? fallbackStaff
-    const staff = await resolveStaff(req.storeId, ref == null ? null : String(ref), req.user)
-    return transferService.createTransfer(req.storeId, fields, staff)
+  const { local_ids, ...data } = await runBulkOnce(extractBulkItems(req.body), {
+    storeId: req.storeId,
+    kind: "stock_transfer",
+    create: async (item) => {
+      const { staff_ref, ...fields } = parseCreateTransfer(item)
+      const ref = staff_ref ?? fallbackStaff
+      const staff = await resolveStaff(req.storeId, ref == null ? null : String(ref), req.user)
+      return transferService.createTransfer(req.storeId, fields, staff)
+    },
+    reload: (saved) => transferService.getTransferView(req.storeId, saved.id),
   })
   if (posShape(req)) {
-    return posBulkResponse(res, data, "Stock Transfer Created", await posTransfers(data.created))
+    return posBulkResponse(res, data, "Stock Transfer Created", withLocalIds(await posTransfers(data.created), local_ids))
   }
   return apiResponse(res, bulkStatus(data), "Bulk stock transfers processed", data)
 })

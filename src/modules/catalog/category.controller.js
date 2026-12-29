@@ -1,7 +1,7 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { getStoreForManager } from "../stores/store.service.js"
-import { bulkStatus, posBulkResponse, extractBulkItems, runBulk } from "../../shared/utils/bulk.util.js"
+import { bulkStatus, posBulkResponse, extractBulkItems, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
 import {
   parseCategoryLocations,
   parseCreateCategory,
@@ -50,14 +50,18 @@ export const create = asyncHandler(async (req, res) => {
 
 export const createBulk = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
-  const data = await runBulk(extractBulkItems(req.body), async (item) => {
-    const actor = await catalogActor(req, staffRefFrom(item) || staffRefFrom(req.body))
-    return categoryService.createCategory(store, parseCreateCategory(item), actor)
+  const { local_ids, ...data } = await runBulkOnce(extractBulkItems(req.body), {
+    storeId: req.storeId,
+    kind: "category",
+    create: async (item) => {
+      const actor = await catalogActor(req, staffRefFrom(item) || staffRefFrom(req.body))
+      return categoryService.createCategory(store, parseCreateCategory(item), actor)
+    },
+    reload: (saved) => categoryService.getCategoryView(req.storeId, saved.id),
   })
   if (posShape(req)) {
-    const created = []
-    created.push(...(await posCategories(data.created)))
-    return posBulkResponse(res, data, "Categories Created", created)
+    const created = await posCategories(data.created)
+    return posBulkResponse(res, data, "Categories Created", withLocalIds(created, local_ids))
   }
   return apiResponse(res, bulkStatus(data), "Bulk categories processed", data)
 })
