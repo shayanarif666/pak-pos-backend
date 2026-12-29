@@ -10,6 +10,7 @@ import { PosDevice } from "./posDevice.model.js"
 import { User } from "../auth/user.model.js"
 import { Supplier } from "../inventory/supplier.model.js"
 import { Customer } from "../customers/customer.model.js"
+import { CustomerCreditEntry } from "../customers/customerCreditEntry.model.js"
 import { Location } from "../locations/location.model.js"
 import { applySessionCash, findSaleSession } from "./registerSession.service.js"
 import { Refs } from "./posResponses.js"
@@ -175,6 +176,60 @@ function audit(actor, row, action, note) {
 const label = (row) => `${row.type === "pay_in" ? "pay in" : "pay out"} #${row.movement_number} Rs ${Number(row.amount)}`
 
 /**
+ * Where money changed hands: { staffId, device, batch, location, occurredAt } of the numbers / UUIDs
+ * in input. The batch: the one sent (open or closed), else the one of the device / staff member at
+ * that time; null when there is none.
+ */
+export async function resolveTill(store, actor, input, transaction) {
+  const staffId = input.staff_id ? await userOf(store.id, input.staff_id, "Staff member", transaction) : actor.id
+  const device = await deviceOf(store.id, input.device_id, transaction)
+  let batch = await batchOf(store.id, input.batch_id, transaction)
+  const occurredAt = input.occurred_at || new Date()
+  const location = await locationRow(store.id, input.location_id || batch?.location_id || actor.location_id || device?.location_id, transaction)
+  if (!batch) {
+    batch = await findSaleSession(
+      store.id,
+      { locationId: location.id, deviceId: device?.id, cashierId: staffId, placedAt: occurredAt, offline: occurredAt.getTime() < Date.now() - 60000 },
+      { transaction }
+    )
+  }
+  return { staffId, device, batch, location, occurredAt }
+}
+
+/** Writes the movement row at that till (resolveTill) and puts its cash on the batch. */
+export async function insertCashMovement(store, till, fields, transaction) {
+  const row = await CashMovement.create(
+    {
+      ...fields,
+      store_id: store.id,
+      store_id_int: store.store_id_int,
+      movement_number: await nextCashMovementNumber(store.id, transaction),
+      location_id: till.location.id,
+      location_id_int: till.location.location_id_int,
+      batch_id: till.batch?.id || null,
+      device_id: till.device?.id || null,
+      staff_id: till.staffId,
+      occurred_at: till.occurredAt,
+    },
+    { transaction }
+  )
+  await applySessionCash(row.batch_id, { type: row.type, amount: row.amount }, { transaction })
+  return row
+}
+
+/** Soft deletes a (locked) movement row and takes its cash off the batch. */
+export async function removeCashMovement(row, transaction) {
+  await applySessionCash(row.batch_id, { type: row.type, amount: row.amount, reverse: true }, { transaction })
+  await row.update({ deleted_at: new Date() }, { transaction })
+}
+
+/** The pay in of a customer's udhaar payment follows that payment: on its own it would leave the ledger wrong. */
+async function assertNotPayment(row) {
+  const payment = await CustomerCreditEntry.findOne({ where: { cash_movement_id: row.id }, attributes: ["payment_number"] })
+  if (payment) throw new AppError(`This cash belongs to customer payment #${payment.payment_number}: cancel that payment instead`, 409)
+}
+
+/**
  * POST /cash-movements(/bulk): one Pay In / Pay Out. The batch: the one sent (batch number), else the
  * open batch of the device / staff member at the location (at occurred_at for an offline one); none =
  * saved without a batch. The same local_id sent again returns the saved movement.
@@ -185,44 +240,20 @@ export async function createCashMovement(store, actor, input) {
     if (existing) return { view: await viewOf(existing.id), idempotent: true }
   }
   const id = await sequelize.transaction(async (transaction) => {
-    const staffId = input.staff_id ? await userOf(store.id, input.staff_id, "Staff member", transaction) : actor.id
-    const device = await deviceOf(store.id, input.device_id, transaction)
-    let batch = await batchOf(store.id, input.batch_id, transaction)
-    const occurredAt = input.occurred_at || new Date()
-    const location = await locationRow(store.id, input.location_id || batch?.location_id || actor.location_id || device?.location_id, transaction)
-    if (!batch) {
-      batch = await findSaleSession(
-        store.id,
-        { locationId: location.id, deviceId: device?.id, cashierId: staffId, placedAt: occurredAt, offline: occurredAt.getTime() < Date.now() - 60000 },
-        { transaction }
-      )
+    const till = await resolveTill(store, actor, input, transaction)
+    const fields = {
+      type: input.type,
+      reason: input.reason,
+      amount: input.amount,
+      party_type: input.party_type ?? (input.party_name ? "other" : null),
+      party_id: await partyOf(store.id, input.party_type, input.party_id ?? null, transaction),
+      party_name: input.party_name ?? null,
+      from_user: await userOf(store.id, input.from_user ?? null, "from_user", transaction),
+      to_user: await userOf(store.id, input.to_user ?? null, "to_user", transaction),
+      attachment_url: input.attachment_url ?? null,
+      client_local_id: input.client_local_id ?? null,
     }
-    const row = await CashMovement.create(
-      {
-        store_id: store.id,
-        store_id_int: store.store_id_int,
-        movement_number: await nextCashMovementNumber(store.id, transaction),
-        location_id: location.id,
-        location_id_int: location.location_id_int,
-        batch_id: batch?.id || null,
-        device_id: device?.id || null,
-        staff_id: staffId,
-        type: input.type,
-        reason: input.reason,
-        amount: input.amount,
-        party_type: input.party_type ?? (input.party_name ? "other" : null),
-        party_id: await partyOf(store.id, input.party_type, input.party_id ?? null, transaction),
-        party_name: input.party_name ?? null,
-        from_user: await userOf(store.id, input.from_user ?? null, "from_user", transaction),
-        to_user: await userOf(store.id, input.to_user ?? null, "to_user", transaction),
-        occurred_at: occurredAt,
-        attachment_url: input.attachment_url ?? null,
-        client_local_id: input.client_local_id ?? null,
-      },
-      { transaction }
-    )
-    await applySessionCash(row.batch_id, { type: row.type, amount: row.amount }, { transaction })
-    return row.id
+    return (await insertCashMovement(store, till, fields, transaction)).id
   })
   const row = await CashMovement.findByPk(id)
   await audit(actor, row, "create", `${label(row)} added`)
@@ -232,6 +263,7 @@ export async function createCashMovement(store, actor, input) {
 /** PATCH: only what is sent changes; the batch's cash moves with it (off the old batch, onto the new one). */
 export async function updateCashMovement(actor, ref, input) {
   const found = await findCashMovement(actor, ref)
+  await assertNotPayment(found)
   await sequelize.transaction(async (transaction) => {
     const row = await CashMovement.findByPk(found.id, { transaction, lock: transaction.LOCK.UPDATE })
     const storeId = row.store_id
@@ -267,10 +299,10 @@ export async function updateCashMovement(actor, ref, input) {
 /** DELETE: soft delete — the movement leaves the lists and its cash comes off its batch; the row stays. */
 export async function deleteCashMovement(actor, ref) {
   const found = await findCashMovement(actor, ref)
+  await assertNotPayment(found)
   await sequelize.transaction(async (transaction) => {
     const row = await CashMovement.findByPk(found.id, { transaction, lock: transaction.LOCK.UPDATE })
-    await applySessionCash(row.batch_id, { type: row.type, amount: row.amount, reverse: true }, { transaction })
-    await row.update({ deleted_at: new Date() }, { transaction })
+    await removeCashMovement(row, transaction)
   })
   await audit(actor, found, "delete", `${label(found)} deleted`)
   return { ...(await viewOf(found.id)), deleted_at: new Date() }

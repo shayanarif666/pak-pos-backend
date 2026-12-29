@@ -95,6 +95,8 @@ export const PAYMENT_METHOD_LABEL = {
   other: "Other",
   mixed: "Mixed",
 }
+/** How udhaar is paid back: one method per payment ("mixed" is two payments). */
+export const CUSTOMER_PAYMENT_METHOD = PAYMENT_METHOD.filter((method) => !["cod", "mixed"].includes(method))
 export const PAYMENT_ROW_STATUS = ["initiated", "success", "failed"]
 export const DISCOUNT_TYPE = ["percentage", "fixed"]
 /** products.discount_applies_to: what the product discount is taken off: the pack, the loose item, the weight, or all of them. */
@@ -190,6 +192,12 @@ export const AUDIT_ACTION = [
 ]
 export const TRANSFER_STATUS = ["pending", "on_the_way", "completed", "cancelled"]
 export const LEDGER_ENTRY_TYPE = ["debit", "credit"]
+/**
+ * customer_credit_entries.kind (null = a sale, a refund or an entry added by hand):
+ * payment / payment_cancel: udhaar paid back, and that payment cancelled; debt_adjustment /
+ * paid_adjustment: Edit Customer changed the total debt / the part of it already paid.
+ */
+export const CREDIT_ENTRY_KIND = ["payment", "payment_cancel", "debt_adjustment", "paid_adjustment"]
 /** suppliers.location_scope: delivers to every branch, or only to supplier_locations rows. */
 export const SUPPLIER_LOCATION_SCOPE = ["all", "selected"]
 export const RECORD_SOURCE = ["web", "pos", "sync"]

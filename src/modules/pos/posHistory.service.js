@@ -47,9 +47,11 @@ import {
   posTransfers,
 } from "./posResponses.js"
 import { AppError } from "../../shared/errors/AppError.js"
-import { CASH_MOVEMENT_PARTY, CASH_MOVEMENT_TYPE, STOCK_MOVEMENT_REASON, STOCK_MOVEMENT_TYPE, TRANSFER_STATUS } from "../../db/enums.js"
+import { CASH_MOVEMENT_PARTY, CASH_MOVEMENT_TYPE, CUSTOMER_PAYMENT_METHOD, STOCK_MOVEMENT_REASON, STOCK_MOVEMENT_TYPE, TRANSFER_STATUS } from "../../db/enums.js"
 import { CashMovement } from "./cashMovement.model.js"
 import { PosDevice } from "./posDevice.model.js"
+import { CustomerCreditEntry } from "../customers/customerCreditEntry.model.js"
+import { publicPayments } from "../customers/customerPayment.service.js"
 import { cashRefs, findCashMovement, publicCashMovement } from "./cashMovement.service.js"
 import { StockTransferItem } from "../inventory/stockTransferItem.model.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -380,6 +382,50 @@ export async function cashMovements(req) {
   const refs = await cashRefs(rows)
   const result = paged(rows.map((row) => publicCashMovement(row, refs)), count, pageInfo)
   result.summary = { pay_in: total("pay_in"), pay_out: total("pay_out"), net: Math.round((total("pay_in") - total("pay_out")) * 100) / 100, count }
+  return result
+}
+
+/** GET /customers/payments — udhaar paid back, newest first. The summary leaves cancelled ones out. */
+export async function customerPayments(req) {
+  const scope = await scopeOf(req)
+  const pageInfo = pageOf(req.query)
+  const where = {
+    store_id: scope.store_id,
+    kind: "payment",
+    ...(await locationWhere(scope, req.query)),
+    ...dateRange(req.query, "paid_at"),
+  }
+  const status = queryRef(req.query, "status")
+  if (status) {
+    if (!["paid", "cancelled"].includes(status)) throw new AppError("status must be paid or cancelled", 400)
+    where.cancelled_at = status === "paid" ? null : { [Op.ne]: null }
+  }
+  const method = queryRef(req.query, "method")
+  if (method) {
+    if (!CUSTOMER_PAYMENT_METHOD.includes(method)) throw new AppError(`method must be one of: ${CUSTOMER_PAYMENT_METHOD.join(", ")}`, 400)
+    where.method = method
+  }
+  const staffId = await staffOf(scope, req.query)
+  if (staffId) where.created_by = staffId
+  const customerRef = queryRef(req.query, "customerId", "customer_id")
+  if (customerRef) where.customer_id = await idOf(Customer, "customer_number", scope.store_id, customerRef, "Customer")
+  const batchRef = queryRef(req.query, "batchId", "batch_id")
+  if (batchRef) where.batch_id = await idOf(RegisterSession, "session_number", scope.store_id, batchRef, "Batch")
+  const [{ rows, count }, sums] = await Promise.all([
+    CustomerCreditEntry.findAndCountAll({ where, order: [["paid_at", "DESC"], ["payment_number", "DESC"]], limit: pageInfo.limit, offset: pageInfo.offset }),
+    CustomerCreditEntry.findAll({
+      where: { [Op.and]: [where, { cancelled_at: null }] },
+      attributes: ["method", [CustomerCreditEntry.sequelize.fn("SUM", CustomerCreditEntry.sequelize.col("amount")), "total"], [CustomerCreditEntry.sequelize.fn("COUNT", "*"), "count"]],
+      group: ["method"],
+      raw: true,
+    }),
+  ])
+  const result = paged(await publicPayments(rows), count, pageInfo)
+  result.summary = {
+    total: Math.round(sums.reduce((sum, row) => sum + Number(row.total), 0) * 100) / 100,
+    count: sums.reduce((sum, row) => sum + Number(row.count), 0),
+    by_method: Object.fromEntries(sums.map((row) => [row.method, Number(row.total)])),
+  }
   return result
 }
 

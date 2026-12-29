@@ -17,6 +17,8 @@ export const Customer = sequelize.define(
     phone: { type: DataTypes.STRING(64), allowNull: true },
     total_debt: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     remaining_debt: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    // Paid more than was owed: the next udhaar uses it first.
+    advance: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
     debt_notes: { type: DataTypes.TEXT, allowNull: true },
     is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     // Soft delete: set by DELETE /customers/:id; the row, its sales and its ledger stay.

@@ -50,7 +50,8 @@ export const patch = asyncHandler(async (req, res) => {
   const data = await customerService.updateCustomer(
     req.storeId,
     req.params.id,
-    req.body
+    req.body,
+    req.user
   )
   return apiResponse(res, 200, "Customer updated", data)
 })
@@ -83,7 +84,7 @@ export const patchBulk = asyncHandler(async (req, res) => {
     handler: async (uuid, fields) => {
       const location = await optionalUuidOfNumber(Location, "location_id_int", req.storeId, fields.location_id, "Location")
       const input = location === undefined ? fields : { ...fields, location_id: location }
-      return customerService.updateCustomer(req.storeId, uuid, parsePatchCustomer(input))
+      return customerService.updateCustomer(req.storeId, uuid, parsePatchCustomer(input), req.user)
     },
   })
   const rows = posShape(req) ? data.created.map(posCustomer) : data.created

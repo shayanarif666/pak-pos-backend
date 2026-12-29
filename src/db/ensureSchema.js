@@ -61,6 +61,7 @@ import * as transferStockOut from "./migrations/20261220120000-transfer-stock-ou
 import * as customerSoftDelete from "./migrations/20261220130000-customer-soft-delete.js"
 import * as stockLooseQty from "./migrations/20261228100000-stock-loose-qty.js"
 import * as localIds from "./migrations/20261229120000-local-ids.js"
+import * as customerPayments from "./migrations/20261229150000-customer-payments.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -184,6 +185,8 @@ const REQUIRED = [
   stockLooseQty,
   // local_ids: the till's own id of a bulk-created item, so one sent again is not saved twice.
   localIds,
+  // Udhaar payments on customer_credit_entries, and customers.advance.
+  customerPayments,
 ]
 
 export async function ensureSchema() {

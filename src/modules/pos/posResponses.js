@@ -60,7 +60,7 @@ const KINDS = {
   },
   category: { model: Category, attributes: ["id", "category_number", "name", "tax_name"] },
   supplier: { model: Supplier, attributes: ["id", "supplier_number", "name", "phone"] },
-  customer: { model: Customer, attributes: ["id", "customer_number", "name", "phone"] },
+  customer: { model: Customer, attributes: ["id", "customer_number", "name", "phone", "remaining_debt", "advance"] },
   batch: { model: RegisterSession, attributes: ["id", "session_number", "status"] },
   order: { model: Order, attributes: ["id", "order_number", "order_status"] },
   receipt: { model: Receipt, attributes: ["id", "receipt_number"] },
@@ -813,6 +813,7 @@ export function posCustomer(view) {
     location_id: view.location_number ?? null,
     total_debt: Number(view.total_debt || 0),
     remaining_debt: Number(view.remaining_debt || 0),
+    advance: Number(view.advance || 0),
     debt_notes: view.debt_notes || null,
     is_active: Boolean(view.is_active),
   }

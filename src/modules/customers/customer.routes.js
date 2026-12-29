@@ -23,6 +23,7 @@ import {
   patchBulk,
   remove,
 } from "./customer.controller.js"
+import * as payments from "./customerPayment.controller.js"
 import { bulkPatch } from "../../shared/middlewares/bulkPatch.middleware.js"
 import { bulkDelete } from "../../shared/utils/bulkDelete.util.js"
 
@@ -43,6 +44,12 @@ router.post("/", requestScope(), validate(parseCreateCustomer), create)
 router.post("/bulk", requestScope({ itemLocation: true }), createBulk)
 // Bulk update (POS offline sync): items[] = [{ id (customer number), ...fields }].
 router.patch("/bulk", ...PATCH_BODY, patchBulk)
+// Udhaar payments (wasooli). DELETE cancels one: the customer owes it again, its cash leaves the batch.
+router.get("/payments", payments.list)
+router.post("/payments/bulk", requestScope(), payments.createBulk)
+router.get("/payments/:id", payments.getOne)
+router.delete("/payments/bulk", authorize("store_admin", "manager"), bulkDelete(payments.cancel, "Payments Cancelled"))
+router.delete("/payments/:id", authorize("store_admin", "manager"), payments.cancel)
 router.get("/:id/credit", listCredit)
 router.post("/:id/credit", validate(parseCreditEntry), addCredit)
 router.get("/:id", getOne)

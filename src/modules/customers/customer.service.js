@@ -3,6 +3,7 @@ import { sequelize } from "../../db/sequelize.js"
 import { Customer } from "./customer.model.js"
 import { CustomerCreditEntry } from "./customerCreditEntry.model.js"
 import { Location } from "../locations/location.model.js"
+import { Refs } from "../pos/posResponses.js"
 import { copyVisibility, publicVisibility } from "../../db/channelVisibility.js"
 import { nextCustomerNumber } from "../../shared/utils/counter.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
@@ -32,6 +33,7 @@ function publicCustomer(row) {
     phone: json.phone,
     total_debt: Number(json.total_debt || 0),
     remaining_debt: Number(json.remaining_debt || 0),
+    advance: Number(json.advance || 0),
     debt_notes: json.debt_notes || null,
     is_active: json.is_active,
     ...publicVisibility(json),
@@ -149,74 +151,90 @@ export async function createCustomer(store, fields) {
   return publicCustomer(row)
 }
 
-export async function updateCustomer(storeId, id, fields) {
+/**
+ * Edits a customer. A changed total_debt / remaining_debt is written to the ledger as an adjustment
+ * (the figures on the row always come from the ledger), so the next sale or payment keeps it.
+ */
+export async function updateCustomer(storeId, id, fields, actor = null) {
   const row = await getCustomer(storeId, id)
-  const patch = { ...fields }
+  const { total_debt, remaining_debt, ...patch } = fields
   if (fields.location_id !== undefined) {
     patch.location_id = await resolveLocation(storeId, fields.location_id)
   }
-  let total =
-    fields.total_debt !== undefined ? Number(fields.total_debt) : Number(row.total_debt || 0)
-  let remaining =
-    fields.remaining_debt !== undefined
-      ? Number(fields.remaining_debt)
-      : Number(row.remaining_debt || 0)
-  if (remaining > total) {
-    if (fields.total_debt === undefined && fields.remaining_debt !== undefined) {
-      total = remaining
-      patch.total_debt = total
-    } else {
-      throw new AppError("remaining_debt cannot be greater than total_debt", 400)
+  await sequelize.transaction(async (transaction) => {
+    if (total_debt !== undefined || remaining_debt !== undefined) {
+      const locked = await lockCustomer(row, transaction)
+      const remaining = remaining_debt !== undefined ? money(remaining_debt) : Number(locked.remaining_debt)
+      let total = total_debt !== undefined ? money(total_debt) : Number(locked.total_debt)
+      if (remaining > total) {
+        if (total_debt !== undefined) throw new AppError("remaining_debt cannot be greater than total_debt", 400)
+        total = remaining
+      }
+      await setLedger(locked, { total, remaining }, { created_by: actor?.id, note: "Changed in Edit Customer" }, transaction)
     }
-  }
-  if (fields.total_debt !== undefined) patch.total_debt = total
-  if (fields.remaining_debt !== undefined) patch.remaining_debt = remaining
-  await row.update(patch)
+    await row.update(patch, { transaction })
+  })
   await row.reload({ include: [locationInclude] })
   return publicCustomer(row)
 }
 
+/** GET /customers/:id/credit — the khata: every entry, newest first, with who / where / how of each. */
 export async function listCredit(storeId, customerId) {
   const customer = await getCustomer(storeId, customerId)
-  return CustomerCreditEntry.findAll({
+  const rows = await CustomerCreditEntry.findAll({
     where: { store_id: storeId, customer_id: customer.id },
     order: [["created_at", "DESC"]],
   })
+  const refs = await new Refs().loadAll({
+    user: rows.map((row) => row.created_by),
+    location: rows.map((row) => row.location_id),
+    batch: rows.map((row) => row.batch_id),
+    order: rows.map((row) => row.order_id),
+  })
+  return rows.map((row) => ({
+    ...row.toJSON(),
+    staff: refs.staff(row.created_by),
+    location: refs.location(row.location_id),
+    batch_number: refs.number("batch", row.batch_id),
+    order_number: refs.number("order", row.order_id),
+  }))
 }
 
-async function syncCustomerDebt(customer, { transaction }) {
+// ---------------------------------------------------------------- ledger
+// A customer's balance is the sum of their entries. Every write locks the customer first, so two
+// tills writing at the same moment take turns.
+
+const lockCustomer = (customer, transaction) => Customer.findByPk(customer.id, { transaction, lock: transaction.LOCK.UPDATE })
+
+/**
+ * { total, balance } of the entries. balance: what is owed (below 0 = paid in advance). total: all
+ * the udhaar ever taken, which undoing a payment or correcting the paid part does not change.
+ */
+async function ledgerOf(customer, transaction) {
+  // A locking read: the latest saved entries, not the transaction's older snapshot.
   const entries = await CustomerCreditEntry.findAll({
     where: { customer_id: customer.id, store_id: customer.store_id },
+    attributes: ["entry_type", "amount", "kind"],
     transaction,
+    lock: transaction.LOCK.UPDATE,
   })
-  const total_debt = entries.reduce((sum, entry) => {
-    return entry.entry_type === "debit" ? sum + Number(entry.amount || 0) : sum
-  }, 0)
-  const remaining_debt = entries.reduce((sum, entry) => {
-    const amount = Number(entry.amount || 0)
-    return entry.entry_type === "debit" ? sum + amount : sum - amount
-  }, 0)
-  await customer.update(
-    {
-      total_debt: Math.round(total_debt * 100) / 100,
-      remaining_debt: Math.round(Math.max(0, remaining_debt) * 100) / 100,
-    },
-    { transaction }
-  )
-  return {
-    total_debt: Number(customer.total_debt),
-    remaining_debt: Number(customer.remaining_debt),
+  let total = 0
+  let balance = 0
+  for (const { entry_type, amount, kind } of entries) {
+    const signed = entry_type === "debit" ? Number(amount) : -Number(amount)
+    balance += signed
+    if (kind === "debt_adjustment" || (entry_type === "debit" && !["payment_cancel", "paid_adjustment"].includes(kind))) total += signed
   }
+  return { total: money(total), balance: money(balance) }
 }
 
-export async function recordLedgerEntry(customer, fields, { transaction }) {
-  const entry = await CustomerCreditEntry.create(
+function insertEntry(customer, fields, transaction) {
+  return CustomerCreditEntry.create(
     {
+      ...fields,
       store_id: customer.store_id,
       customer_id: customer.id,
       order_id: fields.order_id || null,
-      entry_type: fields.entry_type,
-      amount: fields.amount,
       due_date: fields.due_date || null,
       note: fields.note || null,
       created_by: fields.created_by || null,
@@ -224,7 +242,56 @@ export async function recordLedgerEntry(customer, fields, { transaction }) {
     },
     { transaction }
   )
-  const debt = await syncCustomerDebt(customer, { transaction })
+}
+
+/** Writes the ledger's figures on the customer (locked). */
+async function syncCustomerDebt(customer, { total, balance }, transaction) {
+  await customer.update(
+    { total_debt: Math.max(0, total), remaining_debt: Math.max(0, balance), advance: Math.max(0, -balance) },
+    { transaction }
+  )
+}
+
+/** Brings the ledger of a locked customer to these figures with adjustment entries; returns its { total, balance }. */
+async function setLedger(customer, { total, remaining }, { created_by = null, note }, transaction) {
+  const now = await ledgerOf(customer, transaction)
+  // An unchanged remaining of 0 keeps the advance behind it.
+  const balance = remaining === Math.max(0, now.balance) ? now.balance : remaining
+  const add = (kind, difference) =>
+    difference
+      ? insertEntry(customer, { kind, entry_type: difference > 0 ? "debit" : "credit", amount: Math.abs(difference), note, created_by }, transaction)
+      : null
+  const totalChange = money(total - now.total)
+  await add("debt_adjustment", totalChange)
+  await add("paid_adjustment", money(balance - now.balance - totalChange))
+  await syncCustomerDebt(customer, { total, balance }, transaction)
+  return { total, balance }
+}
+
+/**
+ * Adds one entry to a customer's ledger and updates their balance. fields: entry_type, amount and any
+ * other column of the entry. The entry keeps the balance before and after it.
+ */
+export async function recordLedgerEntry(customer, fields, { transaction }) {
+  const locked = await lockCustomer(customer, transaction)
+  // Figures edited on the row before adjustments existed: the ledger takes them over first.
+  const before = await setLedger(
+    locked,
+    { total: Number(locked.total_debt), remaining: Number(locked.remaining_debt) },
+    { note: "Balance set earlier in Edit Customer" },
+    transaction
+  )
+  const debit = fields.entry_type === "debit"
+  const amount = money(fields.amount)
+  const after = {
+    total: debit && fields.kind !== "payment_cancel" ? money(before.total + amount) : before.total,
+    balance: money(before.balance + (debit ? amount : -amount)),
+  }
+  const entry = await insertEntry(locked, { ...fields, amount, balance_before: before.balance, balance_after: after.balance }, transaction)
+  await syncCustomerDebt(locked, after, transaction)
+  const debt = { total_debt: Number(locked.total_debt), remaining_debt: Number(locked.remaining_debt), advance: Number(locked.advance) }
+  // The caller's copy shows the new figures too.
+  customer.set(debt, { raw: true })
   return { entry, ...debt }
 }
 
