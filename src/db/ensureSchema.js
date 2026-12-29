@@ -62,6 +62,7 @@ import * as customerSoftDelete from "./migrations/20261220130000-customer-soft-d
 import * as stockLooseQty from "./migrations/20261228100000-stock-loose-qty.js"
 import * as localIds from "./migrations/20261229120000-local-ids.js"
 import * as customerPayments from "./migrations/20261229150000-customer-payments.js"
+import * as taxMethodValues from "./migrations/20261230120000-tax-method-values.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -187,6 +188,8 @@ const REQUIRED = [
   localIds,
   // Udhaar payments on customer_credit_entries, and customers.advance.
   customerPayments,
+  // store_taxes.method_values (a tax's rate per payment method) and payments.line_tax_amount.
+  taxMethodValues,
 ]
 
 export async function ensureSchema() {

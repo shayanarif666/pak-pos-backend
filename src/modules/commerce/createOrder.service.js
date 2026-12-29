@@ -44,7 +44,7 @@ import {
   applyDiscount,
   offerSnapshot,
   quoteOrderTotals,
-  splitPaymentTax,
+  splitMethodTax,
 } from "./pricing.service.js"
 
 export function publicOrder(order, extras = {}) {
@@ -319,7 +319,7 @@ function posPricedLine(item, product, offersById) {
     line_total: item.priced.total != null ? money(item.priced.total) : null,
     tax_amount: item.priced.tax_amount != null ? money(item.priced.tax_amount) : sumOf(taxes, (tax) => tax.amount),
     // Every tax of the line as the till sent it (level, name, rate, amount).
-    line_taxes: taxes.map((tax) => ({ ...(tax.id !== undefined ? { id: tax.id } : {}), level: tax.level, name: tax.name, ...(tax.type ? { type: tax.type } : {}), rate: tax.rate ?? null, amount: money(tax.amount) })),
+    line_taxes: taxes.map((tax) => ({ ...(tax.id !== undefined ? { id: tax.id } : {}), level: tax.level, name: tax.name, ...(tax.type ? { type: tax.type } : {}), rate: tax.rate ?? null, amount: money(tax.amount), ...(tax.by_method?.length ? { by_method: tax.by_method } : {}) })),
     product_tax_amount: sumOf(ofLevel("product"), (tax) => tax.amount),
     category_tax_amount: sumOf(ofLevel("category"), (tax) => tax.amount),
     sales_tax_amount: sumOf(ofLevel("sales"), (tax) => tax.amount),
@@ -333,8 +333,9 @@ function posPricedLine(item, product, offersById) {
 /** The order's totals and payment rows from the till's figures (sums of what it sent). */
 function posPricedTotals({ lines, store, input, orderDiscount, couponDiscount }) {
   const splits = (input.payments || []).map((row) => {
-    // The payment's surcharge (surcharge_amount; tax_amount from older tills).
-    const gst_amount = money(row.surcharge_amount ?? row.tax_amount ?? 0)
+    // Only a till not updated yet adds a surcharge on top of the tax (surcharge_amount; tax_amount in the
+    // older lines[] order). In an order_items order tax_amount is this payment's part of the lines' tax.
+    const gst_amount = money(row.surcharge_amount ?? (input.v2 ? 0 : row.tax_amount) ?? 0)
     const amount = money(row.amount ?? (row.bill_share != null ? Number(row.bill_share) + gst_amount : row.paid || 0))
     return {
       method: row.method,
@@ -346,6 +347,7 @@ function posPricedTotals({ lines, store, input, orderDiscount, couponDiscount })
       surcharge_value: row.surcharge_value ?? null,
       surcharge_active: row.surcharge_active ?? null,
       gst_amount,
+      tax_amount: input.v2 && row.tax_amount != null ? money(row.tax_amount) : null,
       amount,
       paid: money(row.paid ?? amount),
       change: row.method === "cash" ? money(Math.max(0, Number(row.paid ?? amount) - amount)) : 0,
@@ -384,6 +386,7 @@ function posPricedTotals({ lines, store, input, orderDiscount, couponDiscount })
       surcharge_active: row.surcharge_active,
       gst_percent: row.gst_percent,
       gst_amount: row.gst_amount,
+      tax_amount: row.tax_amount,
       amount: row.amount,
       paid: row.paid,
       change: row.change,
@@ -425,7 +428,7 @@ export async function createOrder(actor, input) {
 
   const is_custom = Boolean(input.is_custom)
   const client_local_id = normalizeClientLocalId(input.client_local_id)
-  // Priced with the Taxes page taxes and payment surcharges (not the store's old tax settings).
+  // Priced with the Taxes page taxes, at the rate of the payment method (not the store's old tax settings).
   const store = pricingStore(await getStoreForManager(actor.store_id))
   const syncedAt = new Date()
   const placedAt = resolvePlacedAt({ ...input, client_local_id }, syncedAt)
@@ -471,7 +474,7 @@ export async function createOrder(actor, input) {
       : null
 
     const now = placedAt
-    const { offers, taxRates, shippingRule } = await loadPricingContext(store.id, {
+    const { offers, shippingRule } = await loadPricingContext(store.id, {
       locationId: location?.id,
       now,
     })
@@ -534,12 +537,6 @@ export async function createOrder(actor, input) {
         }
         const line = priceCustomLine(item)
         line.custom_category = item.custom_category || null
-        Object.assign(
-          line,
-          input.tax_exempt
-            ? lineTaxBreakdown({ ...store, charge_tax_on_sales: false }, null, null, 0)
-            : lineTaxBreakdown(store, null, null, line.subtotal, line.quantity)
-        )
         return line
       }
       const product = productMap.get(item.product_id)
@@ -557,12 +554,6 @@ export async function createOrder(actor, input) {
         locationId: location?.id,
         now,
       })
-      Object.assign(
-        line,
-        input.tax_exempt
-          ? lineTaxBreakdown({ ...store, charge_tax_on_sales: false }, null, null, 0)
-          : lineTaxBreakdown(store, product, product.Category, line.subtotal, line.quantity)
-      )
       line.category_id = product.Category?.id || product.category_id || null
       line.category_name = product.Category?.name || null
       line.category_tax_name = product.Category?.tax_name || null
@@ -577,36 +568,6 @@ export async function createOrder(actor, input) {
       : resolveOrderDiscount(lineSubtotal, input)
     // Any order discount — saved or manual — may be given by anyone, a cashier too: no approval is needed.
     // The order keeps who sold it (its staff), so who gave the discount is on record.
-    if (!input.precomputed && !input.tax_exempt && orderDiscount > 0 && lineSubtotal > 0) {
-      const taxableShare = money((lineSubtotal - orderDiscount) / lineSubtotal)
-      for (const line of priced) {
-        if (!line.product_id) {
-          Object.assign(
-            line,
-            lineTaxBreakdown(
-              store,
-              null,
-              null,
-              money(Number(line.subtotal) * taxableShare),
-              line.quantity
-            )
-          )
-          continue
-        }
-        const product = productMap.get(line.product_id)
-        Object.assign(
-          line,
-          lineTaxBreakdown(
-            store,
-            product,
-            product?.Category,
-            money(Number(line.subtotal) * taxableShare),
-            line.quantity
-          )
-        )
-      }
-    }
-
     let coupon = null
     let couponDiscount = 0
     if (input.precomputed) {
@@ -658,36 +619,31 @@ export async function createOrder(actor, input) {
     if (input.precomputed) {
       ;({ totals, split } = posPricedTotals({ lines: priced, store, input, orderDiscount, couponDiscount }))
     } else {
-    // The bill before payment tax, then each payment's tax on its own share of it.
-    const preGst = quoteOrderTotals({
-      lines: priced,
-      store,
-      channel,
-      shippingRule,
-      couponDiscount,
-      orderDiscount,
-      paymentMethod: null,
-      paymentSplits: null,
-      taxRates,
-      taxExempt: Boolean(input.tax_exempt),
-    })
-    split = splitPaymentTax({
-      store,
-      taxRates,
-      preGst: preGst.total_amount,
-      payments: paymentSplits,
-      paymentMethod: payment_method,
-      taxExempt: Boolean(input.tax_exempt),
-    })
-    totals = {
-      ...preGst,
-      gst: split.gst,
-      payment_gst_amount: split.gst,
-      payment_gst_splits: split.splits,
-      tax_amount: money(preGst.line_tax + split.gst),
-      fbr_tax_amount: preGst.fbr_invoice_enabled && !input.tax_exempt ? money(preGst.line_tax + split.gst) : 0,
-      total_amount: money(preGst.total_amount + split.gst),
-    }
+      // The bill before tax, then each payment's share of it taxed at that method's rate.
+      const taxStore = input.tax_exempt ? { ...store, charge_tax_on_sales: false } : store
+      const keptShare = lineSubtotal > 0 ? Math.max(0, lineSubtotal - orderDiscount) / lineSubtotal : 1
+      const quote = () =>
+        quoteOrderTotals({
+          lines: priced,
+          store,
+          channel,
+          shippingRule,
+          couponDiscount,
+          orderDiscount,
+          taxExempt: Boolean(input.tax_exempt),
+        })
+      split = splitMethodTax({
+        goods: quote().total_amount,
+        lines: priced.map((line) => {
+          const product = line.product_id ? productMap.get(line.product_id) : null
+          const taxable = money(Number(line.subtotal) * keptShare)
+          return { taxable, taxOf: (method) => lineTaxBreakdown(taxStore, product, product?.Category, taxable, line.quantity, method) }
+        }),
+        payments: paymentSplits,
+        paymentMethod: payment_method,
+      })
+      priced.forEach((line, index) => Object.assign(line, split.breakdowns[index]))
+      totals = { ...quote(), payment_gst_splits: split.splits }
     }
     const isWeb = channel === "web"
 
@@ -856,7 +812,7 @@ export async function createOrder(actor, input) {
       }
     }
 
-    // Each payment row: amount = its share of the bill + its payment tax; paid = handed over.
+    // Each payment row: amount = its share of the bill + its tax; paid = handed over.
     const plannedPayments = split.splits.filter((row) => Number(row.amount) > 0)
     const collected = money(plannedPayments.reduce((sum, row) => sum + Number(row.amount), 0))
     const handedOver = money(plannedPayments.reduce((sum, row) => sum + Number(row.paid), 0))
@@ -880,6 +836,7 @@ export async function createOrder(actor, input) {
           method: row.method,
           amount,
           tax_amount,
+          line_tax_amount: row.tax_amount ?? null,
           currency: store.currency || "PKR",
           status: isWeb ? "initiated" : "success",
           // When the money changed hands: the sale's time (an offline sale syncs later).

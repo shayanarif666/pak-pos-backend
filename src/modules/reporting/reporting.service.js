@@ -641,7 +641,9 @@ async function buildSection(id, ctx) {
         tax: rule.tax_rule,
         level: rule.level,
         type: rule.tax_type,
+        // null when it was charged at more than one rate: by_method has each payment method's.
         rate: rule.rate,
+        by_method: rule.by_method,
         taxable_amount: rule.taxable_amount,
         tax_collected: rule.tax_collected,
       }))

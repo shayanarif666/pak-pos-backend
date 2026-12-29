@@ -143,7 +143,7 @@ describe("receiptView", () => {
 
   it("shows each payment with its GST %, amount, handed over and change", () => {
     assert.deepEqual(view.payments, [
-      { method: "cash", bill_share: 413.9, surcharge_type: "percentage", surcharge_value: 16, surcharge_amount: 66.22, amount: 480.12, paid: 1000, change: 519.88, status: "success" },
+      { method: "cash", bill_share: 413.9, tax_amount: null, surcharge_type: "percentage", surcharge_value: 16, surcharge_amount: 66.22, amount: 480.12, paid: 1000, change: 519.88, status: "success" },
     ])
   })
 

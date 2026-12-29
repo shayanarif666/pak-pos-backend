@@ -1,5 +1,6 @@
 import { AppError } from "../../shared/errors/AppError.js"
 import { SUPPLIER_LOCATION_SCOPE, TAX_AMOUNT_TYPE } from "../../db/enums.js"
+import { TAX_METHODS } from "./taxMethods.js"
 
 const REF_RE = /^([1-9][0-9]*|[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i
 
@@ -48,6 +49,32 @@ function parseValue(body, type) {
   return value
 }
 
+/**
+ * method_values: { card: 8, raast: 8 } — the methods that pay another rate than value. A method left
+ * out (or blank) pays value; 0 = no tax on it. Cash is always value, so it has none of its own.
+ */
+function parseMethodValues(body, type) {
+  const raw = body.method_values === undefined ? body.methodValues : body.method_values
+  if (raw === undefined) return undefined
+  if (raw === null || raw === "") return null
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new AppError("method_values must be an object: { card: 8, raast: 8 }", 400)
+  const out = {}
+  for (const [method, sent] of Object.entries(raw)) {
+    if (sent === undefined || sent === null || sent === "") continue
+    const value = Number(sent)
+    if (Number.isNaN(value) || value < 0) throw new AppError(`method_values.${method} must be a number >= 0`, 400)
+    if (method === "cash") {
+      const cash = body.value ?? body.amount ?? body.tax_value
+      if (cash != null && Number(cash) === value) continue
+      throw new AppError("the cash rate is value: leave cash out of method_values", 400)
+    }
+    if (!TAX_METHODS.includes(method)) throw new AppError(`method_values.${method} is not a payment method: use ${TAX_METHODS.join(", ")}`, 400)
+    if (type === "percentage" && value > 100) throw new AppError(`method_values.${method} cannot exceed 100`, 400)
+    out[method] = value
+  }
+  return Object.keys(out).length ? out : null
+}
+
 function parseName(body) {
   const name = String(body.name ?? body.taxName ?? body.tax_name ?? "").trim()
   if (!name) throw new AppError("name is required", 400)
@@ -62,11 +89,12 @@ function parseActive(body) {
   return Boolean(value)
 }
 
-/** product_scope all (every product) | selected (product_ids). Only product_ids sent = selected. */
+/** product_scope all (every product) | selected (product_ids; none yet = on no product). Only product_ids sent = selected. */
 function parseScope(body, productIds, { creating }) {
   const sent = body.product_scope ?? body.productScope
   if (sent === undefined || sent === null || sent === "") {
-    if (productIds !== undefined) return productIds.length ? "selected" : "all"
+    if (productIds?.length) return "selected"
+    // An edit that only empties the list keeps the tax on "selected": it is on no product, not on all.
     return creating ? "all" : undefined
   }
   const scope = String(sent)
@@ -78,16 +106,14 @@ export function parseCreateTax(body) {
   const type = parseType(body)
   const product_ids = parseProductIds(body)
   const product_scope = parseScope(body, product_ids, { creating: true })
-  if (product_scope === "selected" && !product_ids?.length) {
-    throw new AppError("product_ids is required when product_scope is selected", 400)
-  }
   return {
     name: parseName(body),
     type,
     value: parseValue(body, type),
+    method_values: parseMethodValues(body, type) ?? null,
     product_scope,
     // "all" needs no list: every product, including ones added later.
-    product_ids: product_scope === "selected" ? product_ids : [],
+    product_ids: product_scope === "selected" ? product_ids || [] : [],
     is_active: parseActive(body) ?? true,
   }
 }
@@ -100,13 +126,12 @@ export function parsePatchTax(body) {
   if (body.value !== undefined || body.amount !== undefined || body.tax_value !== undefined) {
     fields.value = parseValue(body, fields.type || "fixed")
   }
+  const method_values = parseMethodValues(body, fields.type || "fixed")
+  if (method_values !== undefined) fields.method_values = method_values
   const product_ids = parseProductIds(body)
   const product_scope = parseScope(body, product_ids, { creating: false })
   if (product_scope !== undefined) fields.product_scope = product_scope
   if (product_ids !== undefined) fields.product_ids = product_ids
-  if (fields.product_scope === "selected" && product_ids !== undefined && !product_ids.length) {
-    throw new AppError("product_ids is required when product_scope is selected", 400)
-  }
   const active = parseActive(body)
   if (active !== undefined) fields.is_active = active
   if (!Object.keys(fields).length) throw new AppError("No fields to update", 400)

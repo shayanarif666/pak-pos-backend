@@ -289,18 +289,18 @@ function saleUnitView(item) {
   return { sale_unit: "pack", packs: num(item.qty_packs), pack_size: item.pack_size ?? null, pack_price: num(item.pack_price) }
 }
 
-/** A line's taxes as sold: [{ id (a Taxes page tax), level, name, type, value }]. */
+/** A line's taxes as sold: [{ id (a Taxes page tax), level, name, type, value, amount, by_method (split payment only) }]. */
 function lineTaxesOf(item) {
   const sent = parseList(item.line_taxes)
   if (sent.length) {
-    return sent.map((tax) => ({ id: tax.id ?? null, level: tax.level, name: tax.name ?? null, type: tax.type || "percentage", value: num(tax.rate ?? tax.value) }))
+    return sent.map((tax) => ({ id: tax.id ?? null, level: tax.level, name: tax.name ?? null, type: tax.type || "percentage", value: num(tax.rate ?? tax.value), amount: num(tax.amount), ...(tax.by_method?.length ? { by_method: tax.by_method.map(({ method, value, taxable, amount }) => ({ method, value, taxable, amount })) } : {}) }))
   }
   // Lines saved before the till sent each tax: rebuilt from the product / category / sales tax kept.
-  const out = parseList(item.product_taxes).map((tax) => ({ id: null, level: "product", name: tax.name ?? null, type: tax.type || "percentage", value: num(tax.value) }))
+  const out = parseList(item.product_taxes).map((tax) => ({ id: null, level: "product", name: tax.name ?? null, type: tax.type || "percentage", value: num(tax.value), amount: num(tax.amount) }))
   if (Number(item.category_tax_amount) > 0) {
-    out.push({ id: null, level: "category", name: item.category_tax_name || null, type: item.category_tax_type || "percentage", value: num(item.category_tax_value) })
+    out.push({ id: null, level: "category", name: item.category_tax_name || null, type: item.category_tax_type || "percentage", value: num(item.category_tax_value), amount: num(item.category_tax_amount) })
   }
-  if (Number(item.sales_tax_amount) > 0) out.push({ id: null, level: "sales", name: "Sales Tax", type: "percentage", value: null })
+  if (Number(item.sales_tax_amount) > 0) out.push({ id: null, level: "sales", name: "Sales Tax", type: "percentage", value: null, amount: num(item.sales_tax_amount) })
   return out
 }
 
@@ -412,13 +412,15 @@ function orderView(order, refs, currency, remainingAmount = 0, receipts = new Ma
     bundles: parseList(order.bundles).map((bundle) => ({ id: bundle.id, name: bundle.name ?? null, reward_type: bundle.reward_type, value: num(bundle.value) })),
     order_discount: orderDiscountOf(order, orderDiscount),
     ...(coupon > 0 ? { coupon: { code: order.coupon_code || null, amount: coupon } } : {}),
-    // Per method: its share of the bill, its surcharge (on only while surcharge_active), what it paid and handed over.
+    // Per method: its share of the bill, its part of the tax (null = not known, older sales), what it paid and
+    // handed over. surcharge_*: only on a sale from before a tax had a rate per method.
     payments: paymentSplitsOf(order).map((row) => {
       const surchargeAmount = num(row.gst_amount) ?? 0
       const type = row.surcharge_type || (Number(row.gst_percent) > 0 ? "percentage" : null)
       return {
         method: row.method,
         bill_amount: num(row.bill_share) ?? Number(((Number(row.amount) || 0) - surchargeAmount).toFixed(2)),
+        tax_amount: row.tax_amount == null ? null : num(row.tax_amount),
         surcharge_active: row.surcharge_active == null ? surchargeAmount > 0 : Boolean(row.surcharge_active),
         type,
         value: num(row.surcharge_value ?? (Number(row.gst_percent) > 0 ? row.gst_percent : null)) ?? 0,
@@ -946,7 +948,9 @@ const taxEntry = (level, tax) => ({
   ...(level === "store" ? { id: tax.id ?? null } : {}),
   name: tax.name || null,
   type: tax.type,
+  // A store tax: value = the cash rate, method_values = the methods with another one ({ card: 8 }; null = none).
   value: Number(tax.value),
+  ...(level === "store" ? { method_values: tax.method_values || null } : {}),
 })
 
 /**

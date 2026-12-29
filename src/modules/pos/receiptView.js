@@ -121,7 +121,7 @@ export function receiptItemView(item, lookups = {}, { salesTaxRate = null } = {}
       amount: row.amount == null ? null : money(row.amount),
     })),
     // Every tax of the line as the till sent it.
-    taxes: (parseJson(item.line_taxes, []) || []).map((tax) => ({ level: tax.level, name: tax.name ?? null, rate: num(tax.rate), amount: money(tax.amount) })),
+    taxes: (parseJson(item.line_taxes, []) || []).map((tax) => ({ level: tax.level, name: tax.name ?? null, rate: num(tax.rate), amount: money(tax.amount), ...(tax.by_method?.length ? { by_method: tax.by_method } : {}) })),
     ...(present(item.free_qty) ? { free_qty: num(item.free_qty) } : {}),
     ...(salesTax ? { sales_tax: salesTax } : {}),
     ...totals,
@@ -138,6 +138,7 @@ export function receiptPaymentsView(order, paymentRows) {
     return rows.map((row) => ({
       method: row.method,
       bill_share: money(Number(row.amount || 0) - Number(row.tax_amount || 0)),
+      tax_amount: num(row.line_tax_amount),
       surcharge_type: null,
       surcharge_value: null,
       surcharge_amount: money(row.tax_amount),
@@ -152,6 +153,8 @@ export function receiptPaymentsView(order, paymentRows) {
     return {
       method: split.method,
       bill_share: split.bill_share != null ? money(split.bill_share) : money(Number(split.amount || 0) - Number(split.gst_amount || 0)),
+      // Its part of the lines' tax (null = not known, older sales).
+      tax_amount: split.tax_amount == null ? null : money(split.tax_amount),
       surcharge_type: split.surcharge_type || (Number(split.gst_percent) > 0 ? "percentage" : null),
       surcharge_value: num(split.surcharge_value ?? (Number(split.gst_percent) > 0 ? split.gst_percent : null)),
       surcharge_amount: money(split.gst_amount),

@@ -139,3 +139,15 @@ test("payments are not checked against the bill; the total is the summary's", ()
   credit.summary.total_amount = 1210.05
   assert.equal(parseOrderV2(credit).total_amount, 1210.05)
 })
+
+test("a split payment's tax: each method's part is kept, tax_amount is no charge on top", () => {
+  const order = clone(SAMPLE_ORDERS[0])
+  const by_method = [{ method: "cash", value: 15, taxable: 600, amount: 90 }, { method: "card", value: 8, taxable: 400, amount: 32 }]
+  order.order_items = [{ product_id: 1, qty: 2, price: 500, subtotal: 1000, tax_amount: 122, total: 1122, taxes: [{ id: 1, level: "store", name: "GST", type: "percentage", value: 15, by_method: [...by_method, null, "x"] }] }]
+  order.payments = [{ method: "cash", bill_amount: 600, tax_amount: 90, amount: 690 }, { method: "card", bill_amount: 400, tax_amount: "", amount: 432 }]
+  const input = parseOrderV2(order)
+  const [tax] = input.items[0].priced.taxes
+  assert.deepEqual(tax.by_method, by_method)
+  assert.equal(tax.amount, 122)
+  assert.deepEqual(input.payments.map((row) => [row.tax_amount, row.surcharge_amount]), [[90, 0], [null, 0]])
+})

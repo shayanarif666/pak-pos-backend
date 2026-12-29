@@ -19,7 +19,10 @@ export const Payment = sequelize.define(
     ...saleChannelVisibilityFields(),
     method: { type: DataTypes.ENUM(...PAYMENT_METHOD), allowNull: false },
     amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    // The old payment surcharge in amount (0 since a tax has its own rate per payment method).
     tax_amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    // The part of amount that is the goods' tax; null = not known (older sales).
+    line_tax_amount: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
     currency: { type: DataTypes.STRING(16), allowNull: false, defaultValue: "PKR" },
     status: {
       type: DataTypes.ENUM(...PAYMENT_ROW_STATUS),

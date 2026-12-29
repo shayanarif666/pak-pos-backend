@@ -207,7 +207,8 @@ export async function paymentsSection(storeId, completed, f = {}) {
       row.bill_amount = money(row.bill_amount + bills[index])
       row.surcharge = money(row.surcharge + Number(payment.tax_amount || 0))
       row.amount = money(row.amount + Number(payment.amount || 0))
-      row.tax = money(row.tax + (billTotal > 0 ? goodsTax * (bills[index] / billTotal) : 0))
+      // As the sale saved it (each method at its own rate); older sales: shared by the bill.
+      row.tax = money(row.tax + (payment.line_tax_amount != null ? Number(payment.line_tax_amount) : billTotal > 0 ? goodsTax * (bills[index] / billTotal) : 0))
     })
     for (const refund of order.OrderRefunds || []) {
       const parts = jsonArray(refund.payments)

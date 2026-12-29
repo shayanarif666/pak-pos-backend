@@ -100,8 +100,10 @@ export function cartItemsAsOrderLines(items) {
   }))
 }
 
+const CART_METHOD = "cod"
+
 async function quoteCart(store, actor, items, couponCode) {
-  // The same rules as a sale: Taxes page taxes and payment surcharges.
+  // The same rules as a sale: Taxes page taxes, at the rate of the cart's payment method (cash on delivery).
   store = pricingStore(store)
   if (!items.length) {
     return {
@@ -117,7 +119,7 @@ async function quoteCart(store, actor, items, couponCode) {
 
   const now = new Date()
   const locationId = actor.location_id || store.default_location_id
-  const { offers, taxRates, shippingRule } = await loadPricingContext(store.id, {
+  const { offers, shippingRule } = await loadPricingContext(store.id, {
     locationId,
     now,
   })
@@ -142,7 +144,7 @@ async function quoteCart(store, actor, items, couponCode) {
       locationId,
       now,
     })
-    line.tax_amount = lineTaxAmount(store, product, product.Category, line.subtotal)
+    line.tax_amount = lineTaxAmount(store, product, product.Category, line.subtotal, line.quantity, CART_METHOD)
     return line
   })
 
@@ -181,9 +183,6 @@ async function quoteCart(store, actor, items, couponCode) {
     shippingRule,
     couponDiscount,
     orderDiscount: 0,
-    paymentMethod: "cod",
-    paymentSplits: null,
-    taxRates,
   })
 
   return {

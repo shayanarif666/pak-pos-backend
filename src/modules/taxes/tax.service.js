@@ -2,6 +2,7 @@ import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { publish } from "../../realtime/publish.js"
 import { StoreTax, StoreTaxProduct } from "./storeTax.model.js"
+import { methodValuesOf } from "./taxMethods.js"
 import { Product } from "../catalog/product.model.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -40,7 +41,9 @@ export function publicTax(row) {
     uuid: json.id,
     name: json.name,
     type: json.type,
+    // The cash rate; method_values: the methods that pay another one ({ card: 8 }), null = all the same.
     value: Number(json.value),
+    method_values: methodValuesOf(json),
     product_scope: json.product_scope,
     product_ids: products.map((row) => (row.variant ? { product_id: row.product, variant_id: row.variant } : row.product)),
     is_active: Boolean(json.is_active),
@@ -115,6 +118,7 @@ export async function createTax(store, fields, actor) {
         name: fields.name,
         type: fields.type,
         value: fields.value,
+        method_values: fields.method_values,
         product_scope: fields.product_scope,
         is_active: fields.is_active,
         created_by: actor?.id || null,
@@ -134,13 +138,14 @@ export async function updateTax(storeId, ref, fields) {
   if (type === "percentage" && Number(patch.value ?? tax.value) > 100) {
     throw new AppError("a percentage value cannot exceed 100", 400)
   }
+  const methodValues = methodValuesOf(patch.method_values !== undefined ? patch : tax)
+  if (type === "percentage" && Object.values(methodValues || {}).some((value) => value > 100)) {
+    throw new AppError("a percentage in method_values cannot exceed 100", 400)
+  }
   const scope = patch.product_scope ?? tax.product_scope
   let ids
   if (scope === "all") ids = []
   else if (product_ids !== undefined) ids = await productUuids(storeId, product_ids)
-  else if (patch.product_scope === "selected" && !(tax.taxProducts || []).length) {
-    throw new AppError("product_ids is required when product_scope is selected", 400)
-  }
   await sequelize.transaction(async (transaction) => {
     await tax.update(patch, { transaction })
     if (ids !== undefined) await replaceProducts(tax, ids, transaction)
@@ -167,7 +172,7 @@ export async function storeTaxMatcher(storeId) {
     order: [["tax_number", "ASC"]],
   })
   const taxes = rows.map((row) => ({
-    view: { id: row.tax_number, name: row.name, type: row.type, value: Number(row.value) },
+    view: { id: row.tax_number, name: row.name, type: row.type, value: Number(row.value), method_values: methodValuesOf(row) },
     all: row.product_scope === "all",
     products: new Set((row.taxProducts || []).map((link) => link.product_id)),
   }))

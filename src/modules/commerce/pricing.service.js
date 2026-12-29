@@ -5,7 +5,7 @@ import { OfferTarget } from "../offers/offerTarget.model.js"
 import { OfferLocation } from "../offers/offerLocation.model.js"
 import { ProductBulkTier } from "../catalog/productBulkTier.model.js"
 import { getShipping } from "../stores/store.service.js"
-import { surchargeRates } from "../surcharges/surcharge.service.js"
+import { methodValuesOf, taxValueFor } from "../taxes/taxMethods.js"
 import { AppError } from "../../shared/errors/AppError.js"
 
 export function money(value) {
@@ -397,12 +397,12 @@ function safeParse(text) {
 
 /**
  * The store as pricing reads it: taxes always worked out (each tax has its own on / off), no
- * store-wide sales tax (Taxes page taxes replace it) and payment surcharges instead of the old
- * payment-method GST. The store's old settings stay in the database.
+ * store-wide sales tax (Taxes page taxes replace it) and no charge on top for the payment method: a
+ * tax has its own rate per method. The store's old settings stay in the database.
  */
 export function pricingStore(store) {
   const json = store?.toJSON ? store.toJSON() : store
-  return { ...json, charge_tax_on_sales: true, sales_tax_enabled: false, payment_tax_enabled: true }
+  return { ...json, charge_tax_on_sales: true, sales_tax_enabled: false }
 }
 
 /** One tax on a base: a percentage of it, or a fixed amount per unit. */
@@ -419,11 +419,23 @@ export function taxOn(base, type, value, units = 1) {
  * - category tax: the category's single tax
  * - sales tax: the store's sales_tax_rate, while sales_tax_enabled is on
  * A fixed tax is per unit (× qty). Nothing applies while the store's charge_tax_on_sales is off.
+ * method: what the line is paid with — a Taxes page tax can have another rate for it (method_values);
+ * without one the cash rate (value) is used.
  */
-export function lineTaxBreakdown(store, product, category, taxable, qty = 1) {
+export function lineTaxBreakdown(store, product, category, taxable, qty = 1, method = null) {
   // The product's own taxes, then the Taxes page taxes that apply to it (product.store_taxes).
-  const taxes = [...productTaxList(product), ...productTaxList({ taxes: product?.store_taxes || [] })]
+  const own = productTaxList(product)
+  const storeTaxes = (product?.store_taxes || []).filter((tax) => tax && tax.type && tax.value != null)
+  const taxes = [
+    ...own,
+    ...storeTaxes.map((tax) => {
+      const byMethod = method ? null : methodValuesOf(tax)
+      return { name: tax.name || "Tax", type: tax.type, value: taxValueFor(tax, method), ...(byMethod ? { method_values: byMethod } : {}) }
+    }),
+  ]
   const breakdown = {
+    // Every tax of the line with its level, as it is saved on a sale: [{ id?, level, name, type, rate, amount }].
+    line_taxes: [],
     product_taxes: taxes.map((tax) => ({ ...tax, amount: 0 })),
     category_tax_type: category?.tax_type || null,
     category_tax_value: category?.tax_value == null ? null : Number(category.tax_value),
@@ -451,11 +463,27 @@ export function lineTaxBreakdown(store, product, category, taxable, qty = 1) {
   breakdown.tax_amount = money(
     breakdown.product_tax_amount + breakdown.category_tax_amount + breakdown.sales_tax_amount
   )
+  breakdown.line_taxes = [
+    ...breakdown.product_taxes.map((tax, index) => ({
+      id: index < own.length ? null : storeTaxes[index - own.length].id ?? null,
+      level: index < own.length ? "product" : "store",
+      name: tax.name,
+      type: tax.type,
+      rate: tax.value,
+      amount: tax.amount,
+    })),
+    ...(breakdown.category_tax_amount > 0
+      ? [{ id: null, level: "category", name: category.tax_name || null, type: category.tax_type, rate: Number(category.tax_value), amount: breakdown.category_tax_amount }]
+      : []),
+    ...(breakdown.sales_tax_amount > 0
+      ? [{ id: null, level: "sales", name: "Sales Tax", type: "percentage", rate: Number(store.sales_tax_rate), amount: breakdown.sales_tax_amount }]
+      : []),
+  ]
   return breakdown
 }
 
-export function lineTaxAmount(store, product, category, taxable, qty = 1) {
-  return lineTaxBreakdown(store, product, category, taxable, qty).tax_amount
+export function lineTaxAmount(store, product, category, taxable, qty = 1, method = null) {
+  return lineTaxBreakdown(store, product, category, taxable, qty, method).tax_amount
 }
 
 export function quoteShipping(channel, rule, afterDiscounts) {
@@ -467,106 +495,172 @@ export function quoteShipping(channel, rule, afterDiscounts) {
   return flat
 }
 
-// Payment surcharge (stored as the payment's gst): a percentage of its share, plus a fixed amount.
-export function paymentGst(store, rates, method, taxableShare) {
-  if (!store.charge_tax_on_sales || store.payment_tax_enabled === false) return 0
-  if (!method || method === "mixed") return 0
-  const row = (rates || []).find((rate) => rate.payment_method === method)
-  if (!row) return 0
-  const fixed = Number(taxableShare) > 0 ? Number(row.fixed_amount || 0) : 0
-  return money(applyDiscount(taxableShare, "percentage", row.gst_percent) + fixed)
+const CREDIT = "credit"
+
+/**
+ * The tax of one line paid by several methods: each part of the bill has its own rate. parts =
+ * [{ method, share }] (shares add up to 1), taxOf(method) = the line's breakdown if that method paid it
+ * all. A tax's by_method lists what each part was charged; the last part takes the rounding, so the
+ * parts always add up to the tax.
+ */
+function mergeLineTax(parts, taxOf, taxable) {
+  const breakdowns = parts.map((part) => taxOf(part.method))
+  const base = breakdowns[0]
+  const split = (amounts) => {
+    const total = money(amounts.reduce((sum, amount, i) => sum + amount * parts[i].share, 0))
+    const shares = amounts.map((amount, i) => money(amount * parts[i].share))
+    shares[shares.length - 1] = money(total - shares.slice(0, -1).reduce((sum, value) => sum + value, 0))
+    return { total, shares }
+  }
+  const partTax = parts.map(() => 0)
+  const line_taxes = base.line_taxes.map((tax, index) => {
+    const { total, shares } = split(breakdowns.map((row) => row.line_taxes[index].amount))
+    shares.forEach((amount, i) => (partTax[i] = money(partTax[i] + amount)))
+    return {
+      ...tax,
+      amount: total,
+      by_method: parts.map((part, i) => ({
+        method: part.method,
+        value: breakdowns[i].line_taxes[index].rate,
+        taxable: money(taxable * part.share),
+        amount: shares[i],
+      })),
+    }
+  })
+  const sumLevel = (...levels) => money(line_taxes.filter((tax) => levels.includes(tax.level)).reduce((sum, tax) => sum + tax.amount, 0))
+  const product_tax_amount = sumLevel("product", "store")
+  const category_tax_amount = sumLevel("category")
+  const sales_tax_amount = sumLevel("sales")
+  return {
+    breakdown: {
+      ...base,
+      line_taxes,
+      product_taxes: line_taxes
+        .filter((tax) => tax.level === "product" || tax.level === "store")
+        .map((tax) => ({ name: tax.name, type: tax.type, value: tax.rate, amount: tax.amount })),
+      product_tax_amount,
+      category_tax_amount,
+      sales_tax_amount,
+      tax_amount: money(product_tax_amount + category_tax_amount + sales_tax_amount),
+    },
+    partTax,
+  }
 }
 
 /**
- * Payment-method GST on a split bill. The bill before payment tax (pre_gst) is shared between
- * the payments; each method's tax is on its own share only:
- *   amount (what the method pays toward the bill) = bill_share + bill_share × gst_percent%
- * A row's share is its bill_share; without one, a card / wallet row's amount is taken as already
- * including its tax (share = amount ÷ (1 + rate)), and the first cash row (or a lone row) covers
- * what is left. Only cash can be overpaid: paid − amount is its change. A share not covered by
- * any payment is left as credit (no payment tax on it).
+ * The tax of a sale by how it is paid. goods = the bill before tax (after discounts, with shipping);
+ * lines = [{ taxable, taxOf(method) }]. Each payment pays a share of the bill, taxed at its own rate:
+ *   amount (what the method pays) = bill_share (before tax) + tax_amount
+ * A row says its bill_share, or its amount (tax included: 540 by card at 8% is 500 + 40). The first
+ * cash row (or a lone row) covers what is left. Only cash can be overpaid: paid − amount is its change.
+ * A share no payment covers is udhaar, taxed at the cash rate.
  */
-export function splitPaymentTax({ store, taxRates, preGst, payments, paymentMethod, taxExempt = false }) {
-  const enabled = !taxExempt && Boolean(store.charge_tax_on_sales) && store.payment_tax_enabled !== false
-  const percentOf = (method) =>
-    enabled ? Number((taxRates || []).find((rate) => rate.payment_method === method)?.gst_percent || 0) : 0
-  // A fixed surcharge: once per payment that pays part of the bill.
-  const fixedOf = (method) =>
-    enabled ? Number((taxRates || []).find((rate) => rate.payment_method === method)?.fixed_amount || 0) : 0
-  const chargeOn = (share, method) => (share > 0 ? money((share * percentOf(method)) / 100 + fixedOf(method)) : 0)
-  // The share inside an amount that already includes its surcharge.
-  const shareIn = (amount, method) => money(Math.max(0, amount - fixedOf(method)) / (1 + percentOf(method) / 100))
+export function splitMethodTax({ goods, lines, payments, paymentMethod }) {
+  const total = money(goods)
+  const cache = new Map()
+  const taxIf = (method) => {
+    if (!cache.has(method)) cache.set(method, money(lines.reduce((sum, line) => sum + line.taxOf(method).tax_amount, 0)))
+    return cache.get(method)
+  }
   const rows = payments?.length
     ? payments
     : paymentMethod && paymentMethod !== "mixed"
       ? [{ method: paymentMethod }]
       : []
+  const allBy = (method) => total + taxIf(method)
+  const partOf = (amount, method) => (allBy(method) > 0 ? Number(amount) / allBy(method) : 0)
+  const tooMuch = () => new AppError("Payments are more than the bill; only cash can be overpaid", 400)
 
   // The row that covers the rest of the bill: the first cash row without a bill_share, else a lone row.
   let rest = rows.findIndex((row) => row.method === "cash" && row.bill_share == null)
   if (rest < 0 && rows.length === 1 && rows[0].bill_share == null) rest = 0
 
-  const splits = rows.map((row, index) => {
-    const gst_percent = percentOf(row.method)
-    if (index === rest) return { row, gst_percent, bill_share: null, gst_amount: null }
-    if (row.bill_share != null) {
-      const bill_share = money(row.bill_share)
-      return { row, gst_percent, bill_share, gst_amount: chargeOn(bill_share, row.method) }
-    }
-    const amount = money(row.amount)
-    const bill_share = shareIn(amount, row.method)
-    return { row, gst_percent, bill_share, gst_amount: money(amount - bill_share) }
+  const shares = rows.map((row, index) => {
+    if (index === rest) return 0
+    if (row.bill_share != null) return total > 0 ? Number(row.bill_share) / total : 0
+    return partOf(money(row.amount), row.method)
   })
-  const fixed = money(splits.reduce((sum, split) => sum + (split.bill_share ?? 0), 0))
-  if (fixed > money(preGst) + 0.01) {
-    throw new AppError("Payments are more than the bill; only cash can be overpaid", 400)
+  let left = 1 - shares.reduce((sum, share) => sum + share, 0)
+  if (left < 0) {
+    const last = rows.at(-1)?.method
+    if (-left * allBy(last) > 0.011) throw tooMuch()
+    left = 0
   }
+  // Rows whose bill_share is worked out as "what is left" (the rest row, or the last one a paisa short).
+  let closing = -1
   if (rest >= 0) {
-    const bill_share = money(Math.max(0, preGst - fixed))
-    splits[rest].bill_share = bill_share
-    splits[rest].gst_amount = chargeOn(bill_share, splits[rest].row.method)
+    const handed = rows[rest].paid ?? rows[rest].amount
+    const full = left * allBy(rows[rest].method)
+    if (handed != null && Number(handed) + 0.01 < full) {
+      shares[rest] = Math.min(left, partOf(money(handed), rows[rest].method))
+      left -= shares[rest]
+    } else {
+      shares[rest] = left
+      left = 0
+      closing = rest
+    }
+  } else if (rows.length && left * allBy(rows.at(-1).method) <= 0.011) {
+    shares[rows.length - 1] += left
+    left = 0
+    closing = rows.length - 1
   }
 
-  const result = splits.map((split, index) => {
-    const { row, gst_percent } = split
-    let { bill_share, gst_amount } = split
-    let amount = money(bill_share + gst_amount)
-    // The rest row handed over less than the rest of the bill: it pays only that, the remainder is credit.
-    const handed = row.paid ?? row.amount
-    if (index === rest && handed != null && Number(handed) + 0.01 < amount) {
-      amount = money(handed)
-      bill_share = shareIn(amount, row.method)
-      gst_amount = money(amount - bill_share)
+  const parts = rows.map((row, index) => ({ method: row.method, share: shares[index], row }))
+  if (left > 0) parts.push({ method: CREDIT, share: left, row: null })
+  const used = parts.filter((part) => part.share > 0)
+  const taxes = new Map(used.map((part) => [part, 0]))
+  const breakdowns = lines.map((line) => {
+    // One method paid it all (or nothing was paid): its rate, on the whole line.
+    if (used.length <= 1) {
+      const breakdown = line.taxOf(used[0]?.method ?? CREDIT)
+      if (used.length) taxes.set(used[0], money(taxes.get(used[0]) + breakdown.tax_amount))
+      return breakdown
     }
-    // A cash row without paid: its amount is what was handed over (older tills send it that way).
-    const paid = money(
-      row.paid ?? (row.amount == null ? amount : row.method === "cash" ? Math.max(row.amount, amount) : row.amount)
-    )
-    // A till that sends both amount and paid has worked out amount itself: it must match.
-    if (row.paid != null && row.amount != null && Math.abs(Number(row.amount) - amount) > 0.01) {
-      throw new AppError(`${row.method} amount sent ${row.amount}, expected ${amount}`, 400)
-    }
-    if (row.method !== "cash" && paid > amount + 0.01) {
-      throw new AppError("Payments are more than the bill; only cash can be overpaid", 400)
-    }
-    if (paid + 0.01 < amount) {
-      throw new AppError(`${row.method} paid is less than its amount ${amount}`, 400)
-    }
-    return {
-      method: row.method,
-      bill_share,
-      gst_percent,
-      gst_amount,
-      amount,
-      paid,
-      change: row.method === "cash" ? money(Math.max(0, paid - amount)) : 0,
-      transaction_id: row.transaction_id || null,
-    }
+    const { breakdown, partTax } = mergeLineTax(used, line.taxOf, line.taxable)
+    used.forEach((part, i) => taxes.set(part, money(taxes.get(part) + partTax[i])))
+    return breakdown
   })
+  const line_tax = money(breakdowns.reduce((sum, row) => sum + row.tax_amount, 0))
+
+  const splits = rows.map((row, index) => {
+    const tax_amount = taxes.get(parts[index]) || 0
+    const asked = row.bill_share != null
+      ? money(row.bill_share)
+      : index === rest && closing !== rest
+        ? money(Number(row.paid ?? row.amount) - tax_amount)
+        : money(Number(row.amount || 0) - tax_amount)
+    return { row, tax_amount, bill_share: asked }
+  })
+  if (closing >= 0) {
+    splits[closing].bill_share = money(total - splits.reduce((sum, split, i) => sum + (i === closing ? 0 : split.bill_share), 0))
+  }
+
   return {
-    splits: result,
-    gst: money(result.reduce((sum, split) => sum + split.gst_amount, 0)),
-    covered: money(result.reduce((sum, split) => sum + split.bill_share, 0)),
+    breakdowns,
+    line_tax,
+    splits: splits.map(({ row, tax_amount, bill_share }) => {
+      const amount = money(bill_share + tax_amount)
+      // A cash row without paid: its amount is what was handed over (older tills send it that way).
+      const paid = money(row.paid ?? (row.amount == null ? amount : row.method === "cash" ? Math.max(row.amount, amount) : row.amount))
+      // A till that sends both amount and paid has worked out amount itself: it must match.
+      if (row.paid != null && row.amount != null && Math.abs(Number(row.amount) - amount) > 0.011) {
+        throw new AppError(`${row.method} amount sent ${row.amount}, expected ${amount}`, 400)
+      }
+      if (row.method !== "cash" && paid > amount + 0.011) throw tooMuch()
+      if (paid + 0.011 < amount) throw new AppError(`${row.method} paid is less than its amount ${amount}`, 400)
+      return {
+        method: row.method,
+        bill_share,
+        // No surcharge on top any more: the tax is in the lines.
+        gst_percent: 0,
+        gst_amount: 0,
+        tax_amount,
+        amount,
+        paid,
+        change: row.method === "cash" ? money(Math.max(0, paid - amount)) : 0,
+        transaction_id: row.transaction_id || null,
+      }
+    }),
   }
 }
 
@@ -604,9 +698,6 @@ export function quoteOrderTotals({
   shippingRule,
   couponDiscount = 0,
   orderDiscount = 0,
-  paymentMethod,
-  paymentSplits,
-  taxRates,
   taxExempt = false,
 }) {
   const gross_amount = money(
@@ -621,7 +712,6 @@ export function quoteOrderTotals({
     : money(lines.reduce((sum, line) => sum + Number(line.tax_amount || 0), 0))
   const goods = money(Math.max(0, subtotal - orderDiscount - couponDiscount))
   const shipping_fee = quoteShipping(channel, shippingRule, goods)
-  const pre_gst = money(goods + line_tax + shipping_fee)
 
   const product_tax_amount = taxExempt
     ? 0
@@ -633,36 +723,9 @@ export function quoteOrderTotals({
     ? 0
     : money(lines.reduce((sum, line) => sum + Number(line.sales_tax_amount || 0), 0))
 
-  let gst = 0
-  const payment_gst_splits = []
-  if (!taxExempt) {
-    const splits = paymentSplits?.length
-      ? paymentSplits
-      : paymentMethod && paymentMethod !== "mixed"
-        ? [{ method: paymentMethod, amount: pre_gst }]
-        : []
-    const splitSum = splits.reduce((sum, row) => sum + Number(row.amount || 0), 0)
-    for (const row of splits) {
-      const share = splitSum > 0 ? (Number(row.amount) / splitSum) * pre_gst : 0
-      const gst_percent = Number(
-        (taxRates || []).find((rate) => rate.payment_method === row.method)
-          ?.gst_percent || 0
-      )
-      const gst_amount = paymentGst(store, taxRates, row.method, share)
-      gst = money(gst + gst_amount)
-      payment_gst_splits.push({
-        method: row.method,
-        amount: money(row.amount),
-        gst_percent,
-        gst_amount,
-      })
-    }
-  }
-
-  const fbr_tax_amount =
-    !taxExempt && store.fbr_invoice_enabled ? money(line_tax + gst) : 0
-  const tax_amount = money(line_tax + gst)
-  const total_amount = money(pre_gst + gst)
+  const tax_amount = line_tax
+  const fbr_tax_amount = !taxExempt && store.fbr_invoice_enabled ? tax_amount : 0
+  const total_amount = money(goods + line_tax + shipping_fee)
   const cost_total = money(lines.reduce((sum, line) => sum + Number(line.cost_price) * Number(line.quantity), 0))
 
   return {
@@ -673,13 +736,13 @@ export function quoteOrderTotals({
     coupon_discount_amount: money(couponDiscount),
     shipping_fee,
     tax_amount,
-    gst,
     line_tax,
     product_tax_amount,
     category_tax_amount,
     sales_tax_amount,
-    payment_gst_amount: gst,
-    payment_gst_splits,
+    // The old payment surcharge: none is charged any more.
+    payment_gst_amount: 0,
+    payment_gst_splits: [],
     fbr_invoice_enabled: Boolean(store.fbr_invoice_enabled),
     fbr_tax_amount,
     sales_tax_rate:
@@ -690,7 +753,7 @@ export function quoteOrderTotals({
 }
 
 export async function loadPricingContext(storeId, { locationId, now } = {}) {
-  const [offers, taxRates, shippingRule] = await Promise.all([
+  const [offers, shippingRule] = await Promise.all([
     Offer.findAll({
       where: { store_id: storeId },
       include: [
@@ -698,13 +761,10 @@ export async function loadPricingContext(storeId, { locationId, now } = {}) {
         { model: OfferLocation, as: "offerLocations", attributes: ["location_id"] },
       ],
     }),
-    // Payment surcharges are the rates of the payment charge (the old GST rates are not used).
-    surchargeRates(storeId),
     getShipping(storeId),
   ])
   return {
     offers: offers.filter((offer) => offerIsLive(offer, { locationId, now })),
-    taxRates,
     shippingRule,
   }
 }

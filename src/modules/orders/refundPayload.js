@@ -9,6 +9,8 @@
  *   (optional: payments[].surcharge_amount / bill_amount, refund_items[].taxes [],
  *   and the refund's own subtotal / tax_amount / discount_amount)
  *
+ * A line's tax goes back as it was charged on the sale (the rate of the method that paid), not at today's
+ * rates. total_payment_surcharge_refunded is only for a sale that had the old payment surcharge.
  * Every figure is the till's and is saved as sent — the server works nothing out and checks no figure.
  * A missing or non-numeric amount is 0. Only the shape is checked here, and in order.service.js the qty
  * left on each line.
@@ -16,6 +18,7 @@
 import { AppError } from "../../shared/errors/AppError.js"
 import { PAYMENT_METHOD } from "../../db/enums.js"
 import { staffRefFrom } from "../../shared/utils/staff.util.js"
+import { taxByMethod } from "./orderPayload.js"
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -67,6 +70,7 @@ function sentTaxes(list) {
       type: tax.type ?? null,
       rate: amountOrNull(tax, "value") ?? amountOrNull(tax, "rate"),
       amount: amountOr0(tax, "amount"),
+      ...(taxByMethod(tax).length ? { by_method: taxByMethod(tax) } : {}),
     }))
 }
 

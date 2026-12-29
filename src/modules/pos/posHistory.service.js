@@ -1062,7 +1062,8 @@ export async function transactions(req) {
 
 /**
  * Transactions (payment rows) as the API returns them: { id (transaction number), reference (the till's card /
- * wallet reference), order { id, status }, location, method, amount (surcharge included), surcharge_amount,
+ * wallet reference), order { id, status }, location, method, amount, tax_amount (the part of amount that is
+ * the goods' tax; null = not known, older sales), surcharge_amount (the old payment surcharge),
  * currency, status, paid_at }.
  */
 export async function transactionRows(rows) {
@@ -1074,6 +1075,7 @@ export async function transactionRows(rows) {
     location: refs.location(row.location_id),
     method: row.method,
     amount: num(row.amount),
+    tax_amount: row.line_tax_amount == null ? null : num(row.line_tax_amount),
     surcharge_amount: num(row.tax_amount) ?? 0,
     currency: row.currency,
     status: row.status,

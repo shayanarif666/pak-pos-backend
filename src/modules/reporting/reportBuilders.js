@@ -181,16 +181,31 @@ export async function taxReport(storeId, completed, f) {
 
   const groups = new Map()
   // id: the tax's own number when the sale named it (a Taxes page tax); taxable_amount: the net sales it was charged on.
-  const add = (level, name, type, rate, amount, id = null, taxable = 0) => {
+  // by_method: what each payment method was charged of it, at its own rate.
+  const add = (level, name, type, rate, amount, id = null, taxable = 0, parts = []) => {
     const key = `${level}|${String(name).toLowerCase()}`
-    if (!groups.has(key)) groups.set(key, { tax_id: id ?? null, tax_rule: name, level, tax_type: type, rate: rate == null ? null : Number(rate), taxable_amount: 0, tax_collected: 0 })
+    if (!groups.has(key)) groups.set(key, { tax_id: id ?? null, tax_rule: name, level, tax_type: type, rate: rate == null ? null : Number(rate), taxable_amount: 0, tax_collected: 0, methods: new Map() })
     const group = groups.get(key)
     if (group.tax_id == null && id != null) group.tax_id = id
     group.taxable_amount = money(group.taxable_amount + taxable)
     group.tax_collected = money(group.tax_collected + amount)
+    for (const part of parts) {
+      const partKey = `${part.method}|${part.rate}`
+      const row = group.methods.get(partKey) || { method: part.method, rate: part.rate, taxable_amount: 0, tax_collected: 0 }
+      row.taxable_amount = money(row.taxable_amount + part.taxable)
+      row.tax_collected = money(row.tax_collected + part.amount)
+      group.methods.set(partKey, row)
+    }
+  }
+  const partsOf = (order, tax, net, share) => {
+    const parts = jsonArray(tax.by_method)
+    if (parts.length) return parts.map((part) => ({ method: part.method, rate: Number(part.value), taxable: Number(part.taxable || 0) * share, amount: Number(part.amount || 0) * share }))
+    // One method paid the sale; a split sale that did not say how its tax was shared is left out.
+    if (!order.payment_method || order.payment_method === "mixed") return []
+    return [{ method: order.payment_method, rate: tax.rate == null ? null : Number(tax.rate), taxable: net, amount: Number(tax.amount || 0) * share }]
   }
   const surcharge = new Map()
-  for (const { figures } of completed) {
+  for (const { order, figures } of completed) {
     if (figures.fully_refunded) continue
     for (const line of figures.lines) {
       const item = line.item
@@ -202,7 +217,7 @@ export async function taxReport(storeId, completed, f) {
         for (const tax of taxes) {
           const level = tax.level === "sales" ? "store" : tax.level
           const name = tax.name || "Tax"
-          add(level, name, tax.type || typeOf(level, name, item), tax.rate, Number(tax.amount || 0) * share, tax.id ?? null, line.net)
+          add(level, name, tax.type || typeOf(level, name, item), tax.rate, Number(tax.amount || 0) * share, tax.id ?? null, line.net, partsOf(order, tax, line.net, share))
         }
       } else {
         // Older sales: only the three tax columns were kept.
@@ -225,7 +240,12 @@ export async function taxReport(storeId, completed, f) {
   if (f.tax_name) rules = rules.filter((rule) => String(rule.tax_rule).toLowerCase() === f.tax_name.toLowerCase())
   if (f.level) rules = rules.filter((rule) => rule.level === f.level)
   if (f.tax_type) rules = rules.filter((rule) => rule.tax_type === f.tax_type)
-  rules = rules.map((rule, index) => ({ id: index + 1, ...rule }))
+  rules = rules.map(({ methods, ...rule }, index) => {
+    const by_method = [...methods.values()].sort((a, b) => b.tax_collected - a.tax_collected)
+    const rates = new Set(by_method.map((row) => row.rate))
+    // Charged at more than one rate: rate is null, each method's is in by_method.
+    return { id: index + 1, ...rule, rate: rates.size > 1 ? null : rule.rate, by_method }
+  })
 
   const ruleOf = new Map(surchargeRules.map((rule) => [rule.method, rule]))
   const surcharges = [...surcharge.entries()]

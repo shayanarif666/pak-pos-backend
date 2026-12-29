@@ -7,20 +7,24 @@
  *   { local_id, placed_at, customer_id, tax_exempt, discount_exempt,
  *     order_items: [{ product_id, variant_id, sale_unit, qty, price, gross_amount,
  *                     discount: [{ id, level, name, type, value }], discount_amount, subtotal,
- *                     taxes: [{ id, level, name, type, value }], tax_amount, total,
+ *                     taxes: [{ id, level, name, type, value, amount, by_method? }], tax_amount, total,
  *                     bundle_id?, bundle_role? }]   (a custom line: is_custom, name, product_id null)
  *     bundles?: [{ id, name, reward_type, value }],
  *     order_discount: { id, name, type, value } | null,
- *     payments: [{ method, bill_amount, surcharge_active, type, value, surcharge_amount, amount, paid }],
+ *     payments: [{ method, bill_amount, tax_amount, amount, paid }],
  *     summary: { currency, total_items, gross_amount, items_discount_amount, subtotal, order_discount_amount,
- *                tax_amount, surcharge_amount, total_amount } }
+ *                tax_amount, total_amount } }
  *
  * How the till works the figures out (the server does not redo it):
  *   line gross = qty × price; every discount is taken off the gross (a percentage of it, or a fixed amount),
  *   none on top of another; subtotal = gross − discounts; every tax is on the subtotal; total = subtotal + taxes.
- *   The order discount comes off the lines' totals together; that is the bill. A payment method pays its
- *   bill_amount (its share of the bill) plus its surcharge (only while surcharge_active); cash is rounded
- *   to the whole rupee. total_amount = what the payments add up to.
+ *   A store tax has a rate per payment method (GET /taxes: value = cash, method_values = the others), so
+ *   value is the rate of the method that paid. A split payment: each method pays its part of the bill at
+ *   its own rate, listed in by_method: [{ method, value, taxable, amount }]; amount = all of them.
+ *   A payment's amount = bill_amount (its share of the bill before tax) + tax_amount (its part of the lines'
+ *   tax, not one more charge); cash is rounded to the whole rupee. Udhaar is taxed at the cash rate.
+ *   A till not updated yet still sends the old payment surcharge (surcharge_active, type, value,
+ *   surcharge_amount, on top of the tax): it is saved as sent.
  */
 import { AppError } from "../../shared/errors/AppError.js"
 import { PAYMENT_METHOD } from "../../db/enums.js"
@@ -94,6 +98,14 @@ function taxAmount(entry, subtotal, qty) {
   return entry.type === "fixed" ? r2(entry.value * qty) : r2((subtotal * entry.value) / 100)
 }
 
+/** What each payment method was charged of a tax on a split payment, saved as sent (rows that are no object are left out). */
+export function taxByMethod(entry) {
+  if (!Array.isArray(entry?.by_method)) return []
+  return entry.by_method
+    .filter((row) => row && typeof row === "object" && row.method)
+    .map((row) => ({ method: String(row.method), value: amountOr0(row, "value"), taxable: amountOr0(row, "taxable"), amount: amountOr0(row, "amount") }))
+}
+
 function parseEntries(list, label, { levels, custom, kind }) {
   if (list === undefined || list === null) return []
   if (!Array.isArray(list)) throw new AppError(`${label} must be an array`, 400)
@@ -151,7 +163,11 @@ function parseLine(row, index) {
   const sentTotal = amountOr0(row, "total")
   // Each discount / tax entry's own amount: the one sent (amount), else its share for the record (never checked).
   const withAmounts = discounts.map((entry, i) => ({ ...entry, amount: entryAmount(row.discount?.[i]) ?? discountAmount(entry, gross) }))
-  const taxesWithAmounts = taxes.map((entry, i) => ({ ...entry, amount: entryAmount(row.taxes?.[i]) ?? taxAmount(entry, sentSubtotal, qty) }))
+  const taxesWithAmounts = taxes.map((entry, i) => {
+    const by_method = taxByMethod(row.taxes?.[i])
+    const worked = by_method.length ? r2(by_method.reduce((sum, part) => sum + part.amount, 0)) : taxAmount(entry, sentSubtotal, qty)
+    return { ...entry, amount: entryAmount(row.taxes?.[i]) ?? worked, by_method }
+  })
 
   const bundle_id = row.bundle_id == null || row.bundle_id === "" ? null : Number(row.bundle_id)
   if (bundle_id != null && (!Number.isInteger(bundle_id) || bundle_id < 1)) throw new AppError(`${label}.bundle_id must be a number`, 400)
@@ -179,7 +195,7 @@ function parseLine(row, index) {
         free_qty: 0,
         entries: withAmounts,
       },
-      taxes: taxesWithAmounts.map((entry) => ({ id: entry.id, level: entry.level, name: entry.name, type: entry.type, rate: entry.value, amount: entry.amount })),
+      taxes: taxesWithAmounts.map((entry) => ({ id: entry.id, level: entry.level, name: entry.name, type: entry.type, rate: entry.value, amount: entry.amount, ...(entry.by_method.length ? { by_method: entry.by_method } : {}) })),
       gross_amount: gross,
       subtotal: sentSubtotal,
       tax_amount: sentTax,
@@ -235,7 +251,10 @@ function parsePayment(row, index) {
   const type = row.type === undefined || row.type === null || row.type === "" ? null : String(row.type)
   if (type && type !== "percentage" && type !== "fixed") throw new AppError(`${label}.type must be percentage or fixed`, 400)
   const value = money(row, "value", label) ?? 0
-  // The surcharge and the amount are saved as the till sent them (not checked against bill_amount / value).
+  // tax_amount: this payment's part of the lines' tax (not sent = not known).
+  const sentTax = Number(row.tax_amount)
+  const tax_amount = row.tax_amount == null || row.tax_amount === "" || Number.isNaN(sentTax) ? null : sentTax
+  // The old surcharge and the amount are saved as the till sent them (not checked against bill_amount / value).
   const surcharge_amount = money(row, "surcharge_amount", label) ?? 0
   const amount = amountOr0(row, "amount")
   const paid = money(row, "paid", label) ?? amount
@@ -244,6 +263,7 @@ function parsePayment(row, index) {
     method,
     amount,
     bill_share: bill_amount,
+    tax_amount,
     paid,
     surcharge_active: active,
     surcharge_type: type,

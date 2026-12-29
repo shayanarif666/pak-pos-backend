@@ -16,7 +16,10 @@ export const StoreTax = sequelize.define(
     tax_number: { type: DataTypes.INTEGER, allowNull: false },
     name: { type: DataTypes.STRING(255), allowNull: false },
     type: { type: DataTypes.ENUM(...TAX_AMOUNT_TYPE), allowNull: false },
+    // The cash rate, and the rate of every method that has none of its own in method_values.
     value: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    // { card: 8, raast: 8 }: what a method pays instead of value; null = the same for every method.
+    method_values: { type: DataTypes.JSON, allowNull: true },
     product_scope: { type: DataTypes.ENUM(...SUPPLIER_LOCATION_SCOPE), allowNull: false, defaultValue: "all" },
     is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     created_by: uuidCol(true),

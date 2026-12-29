@@ -11,7 +11,7 @@ import {
   productUnitDiscount,
   quoteOrderTotals,
   quoteShipping,
-  splitPaymentTax,
+  splitMethodTax,
   splitRefund,
 } from "./pricing.service.js"
 
@@ -174,7 +174,7 @@ describe("pricing.service", () => {
     assert.deepEqual(row.product_taxes.map((tax) => tax.amount), [30, 6])
   })
 
-  it("quotes 100 + 10% product + 10% sales tax + 12% cash GST = 134.4", () => {
+  it("quotes 100 + 10% product + 10% sales tax = 120, nothing on top for the payment method", () => {
     const store = { charge_tax_on_sales: true, sales_tax_rate: 10 }
     const product = { taxes: [{ name: "GST", type: "percentage", value: 10 }] }
     const tax = lineTaxBreakdown(store, product, null, 100)
@@ -194,15 +194,13 @@ describe("pricing.service", () => {
       ],
       store,
       channel: "pos",
-      paymentMethod: "cash",
-      taxRates: [{ payment_method: "cash", gst_percent: 12 }],
     })
     assert.equal(quoted.subtotal, 100)
     assert.equal(quoted.product_tax_amount, 10)
     assert.equal(quoted.sales_tax_amount, 10)
     assert.equal(quoted.line_tax, 20)
-    assert.equal(quoted.payment_gst_amount, 14.4)
-    assert.equal(quoted.total_amount, 134.4)
+    assert.equal(quoted.payment_gst_amount, 0)
+    assert.equal(quoted.total_amount, 120)
   })
 
   it("skips sales tax while the store has it switched off", () => {
@@ -211,53 +209,6 @@ describe("pricing.service", () => {
     const row = lineTaxBreakdown(store, product, null, 100)
     assert.equal(row.sales_tax_amount, 0)
     assert.equal(row.tax_amount, 17)
-  })
-
-  it("skips payment GST while the store has it switched off", () => {
-    const quoted = quoteOrderTotals({
-      lines: [{ unit_price: 100, quantity: 1, discount_amount: 0, subtotal: 100, tax_amount: 0, cost_price: 50 }],
-      store: { charge_tax_on_sales: true, payment_tax_enabled: false },
-      channel: "pos",
-      paymentMethod: "cash",
-      taxRates: [{ payment_method: "cash", gst_percent: 16 }],
-    })
-    assert.equal(quoted.payment_gst_amount, 0)
-    assert.equal(quoted.total_amount, 100)
-  })
-
-  it("adds payment GST on mixed POS tenders", () => {
-    const quoted = quoteOrderTotals({
-      lines: [
-        {
-          unit_price: 250,
-          quantity: 1,
-          discount_amount: 0,
-          subtotal: 250,
-          tax_amount: 12.5,
-          product_tax_amount: 5,
-          category_tax_amount: 7.5,
-          sales_tax_amount: 0,
-          cost_price: 125,
-        },
-      ],
-      store: { charge_tax_on_sales: true, fbr_invoice_enabled: true },
-      channel: "pos",
-      paymentMethod: "mixed",
-      paymentSplits: [
-        { method: "cash", amount: 131.25 },
-        { method: "card", amount: 131.25 },
-      ],
-      taxRates: [
-        { payment_method: "cash", gst_percent: 16 },
-        { payment_method: "card", gst_percent: 5 },
-      ],
-    })
-    assert.equal(quoted.product_tax_amount, 5)
-    assert.equal(quoted.category_tax_amount, 7.5)
-    assert.equal(quoted.payment_gst_splits.length, 2)
-    assert.equal(quoted.fbr_invoice_enabled, true)
-    assert.ok(quoted.payment_gst_amount > 0)
-    assert.equal(quoted.fbr_tax_amount, quoted.tax_amount)
   })
 
   it("adds 17% tax after 17% product discount", () => {
@@ -356,48 +307,76 @@ describe("pricing.service", () => {
   })
 })
 
-describe("splitPaymentTax", () => {
-  const store = { charge_tax_on_sales: true, payment_tax_enabled: true }
-  const taxRates = [
-    { payment_method: "cash", gst_percent: 16 },
-    { payment_method: "easypaisa", gst_percent: 5 },
-  ]
+describe("a tax with a rate per payment method", () => {
+  const GST = { id: 1, name: "GST", type: "percentage", value: 15, method_values: { card: 8, easypaisa: 8 } }
+  const store = { charge_tax_on_sales: true, sales_tax_enabled: false }
+  const line = (taxable, taxes = [GST], extra = {}, qty = 1) => ({
+    taxable,
+    taxOf: (method) => lineTaxBreakdown(store, { store_taxes: taxes, ...extra }, null, taxable, qty, method),
+  })
+  const rows = (result) => result.splits.map(({ method, bill_share, tax_amount, amount, paid, change }) => [method, bill_share, tax_amount, amount, paid, change])
 
-  it("taxes each method on its own share; cash covers the rest and gives change", () => {
-    const split = splitPaymentTax({
-      store,
-      taxRates,
-      preGst: 606.55,
-      payments: [
-        { method: "easypaisa", amount: 111.88 },
-        { method: "cash", paid: 1000 },
-      ],
-    })
-    assert.deepEqual(
-      split.splits.map(({ method, bill_share, gst_amount, amount, paid, change }) => ({ method, bill_share, gst_amount, amount, paid, change })),
-      [
-        { method: "easypaisa", bill_share: 106.55, gst_amount: 5.33, amount: 111.88, paid: 111.88, change: 0 },
-        { method: "cash", bill_share: 500, gst_amount: 80, amount: 580, paid: 1000, change: 420 },
-      ]
-    )
-    assert.equal(split.gst, 85.33)
+  it("charges the method's own rate; a method without one and no method pay the cash rate", () => {
+    const tax = (method) => lineTaxAmount(store, { store_taxes: [GST] }, null, 500, 1, method)
+    assert.deepEqual(["cash", "card", "easypaisa", "raast", "credit", null].map(tax), [75, 40, 40, 75, 75, 75])
+    assert.equal(lineTaxAmount(store, { store_taxes: [{ ...GST, method_values: { card: 0 } }] }, null, 500, 1, "card"), 0)
+    assert.equal(lineTaxAmount(store, { store_taxes: [{ ...GST, method_values: JSON.stringify({ card: 8 }) }] }, null, 500, 1, "card"), 40)
   })
 
-  it("no payment tax while payment_tax_enabled is off", () => {
-    const split = splitPaymentTax({
-      store: { ...store, payment_tax_enabled: false },
-      taxRates,
-      preGst: 606.55,
-      payments: [{ method: "cash", paid: 700 }],
-    })
-    assert.equal(split.gst, 0)
-    assert.equal(split.splits[0].change, 93.45)
+  it("one method: 500 by cash is 575, by card 540, and the line has no by_method", () => {
+    const cash = splitMethodTax({ goods: 500, lines: [line(500)], payments: [{ method: "cash", paid: 600 }] })
+    assert.deepEqual(rows(cash), [["cash", 500, 75, 575, 600, 25]])
+    assert.equal(cash.breakdowns[0].line_taxes[0].by_method, undefined)
+    assert.equal(cash.breakdowns[0].line_taxes[0].rate, 15)
+    const card = splitMethodTax({ goods: 500, lines: [line(500)], payments: [{ method: "card", amount: 540 }] })
+    assert.deepEqual(rows(card), [["card", 500, 40, 540, 540, 0]])
+    assert.equal(card.breakdowns[0].line_taxes[0].rate, 8)
+    assert.deepEqual(rows(splitMethodTax({ goods: 500, lines: [line(500)], payments: [], paymentMethod: "card" })), [["card", 500, 40, 540, 540, 0]])
   })
 
-  it("refuses a card / wallet paying more than the bill", () => {
-    assert.throws(() =>
-      splitPaymentTax({ store, taxRates, preGst: 100, payments: [{ method: "easypaisa", amount: 500 }] })
-    )
+  it("split: each method's rate on its own part of the bill", () => {
+    const payments = [{ method: "card", amount: 432 }, { method: "cash", paid: 700 }]
+    const split = splitMethodTax({ goods: 1000, lines: [line(1000)], payments })
+    assert.deepEqual(rows(split), [["card", 400, 32, 432, 432, 0], ["cash", 600, 90, 690, 700, 10]])
+    assert.equal(split.line_tax, 122)
+    assert.deepEqual(split.breakdowns[0].line_taxes[0].by_method, [
+      { method: "card", value: 8, taxable: 400, amount: 32 },
+      { method: "cash", value: 15, taxable: 600, amount: 90 },
+    ])
+    assert.deepEqual(rows(splitMethodTax({ goods: 1000, lines: [line(1000)], payments: [{ method: "card", bill_share: 400 }, { method: "cash", paid: 700 }] })), rows(split))
+  })
+
+  it("the parts always add up to the tax and the payments to the bill, whatever the amounts", () => {
+    for (let i = 1; i <= 400; i += 1) {
+      const amounts = [((i * 37.77) % 300) + 0.33, ((i * 11.13) % 90) + 0.05, ((i * 5.41) % 20) + 0.07].map(money)
+      const lines = [line(amounts[0]), line(amounts[1], [GST, { ...GST, id: 2, value: 3, method_values: null }]), line(amounts[2], [GST], { taxes: [{ name: "Excise", type: "fixed", value: 0.33 }] }, 3)]
+      const goods = money(amounts.reduce((sum, value) => sum + value, 0))
+      const card = money(goods * (((i * 7) % 60) / 100 + 0.1))
+      const split = splitMethodTax({ goods, lines, payments: [{ method: "card", amount: card }, { method: "easypaisa", bill_share: money(goods * 0.2) }, { method: "cash", paid: 5000 }] })
+      const paid = money(split.splits.reduce((sum, row) => sum + row.amount, 0))
+      assert.equal(paid, money(goods + split.line_tax), `total ${i}`)
+      assert.equal(money(split.splits.reduce((sum, row) => sum + row.tax_amount, 0)), split.line_tax, `tax ${i}`)
+      assert.equal(split.splits[0].amount, card)
+      for (const row of split.breakdowns) {
+        for (const tax of row.line_taxes) assert.equal(money(tax.by_method.reduce((sum, part) => sum + part.amount, 0)), tax.amount)
+        assert.equal(money(row.line_taxes.reduce((sum, tax) => sum + tax.amount, 0)), row.tax_amount)
+      }
+    }
+  })
+
+  it("udhaar is taxed at the cash rate", () => {
+    const split = splitMethodTax({ goods: 1000, lines: [line(1000)], payments: [{ method: "card", amount: 432 }] })
+    assert.equal(split.splits[0].amount, 432)
+    assert.equal(split.line_tax, 122)
+    assert.deepEqual(split.breakdowns[0].line_taxes[0].by_method.map((row) => [row.method, row.amount]), [["card", 32], ["credit", 90]])
+    const part = splitMethodTax({ goods: 1000, lines: [line(1000)], payments: [{ method: "cash", paid: 575 }] })
+    assert.deepEqual(rows(part), [["cash", 500, 75, 575, 575, 0]])
+    assert.equal(part.line_tax, 150)
+  })
+
+  it("only cash can be overpaid", () => {
+    assert.throws(() => splitMethodTax({ goods: 100, lines: [line(100)], payments: [{ method: "easypaisa", amount: 500 }] }))
+    assert.throws(() => splitMethodTax({ goods: 100, lines: [line(100)], payments: [{ method: "card", amount: 80 }, { method: "easypaisa", amount: 80 }] }))
   })
 })
 

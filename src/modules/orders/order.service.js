@@ -29,6 +29,8 @@ import {
 import { resolveCheckoutAddress } from "../addresses/address.service.js"
 import { restockSaleStock } from "../commerce/stock.service.js"
 import { money, splitRefund } from "../commerce/pricing.service.js"
+import { StoreTax } from "../taxes/storeTax.model.js"
+import { taxValueFor } from "../taxes/taxMethods.js"
 import {
   applySessionSale,
 } from "../pos/registerSession.service.js"
@@ -1051,10 +1053,21 @@ export async function completePendingOrder(actor, id) {
   })
 }
 
+/** order_items.line_taxes: a list, or its text. */
+function savedTaxes(value) {
+  if (Array.isArray(value)) return value
+  try {
+    const parsed = JSON.parse(value)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 /**
  * The cashier pressed the wrong method (e.g. cash instead of card). Only for a one-method sale
  * that has no refund yet, while its batch is still open, and only between methods with the same
- * payment tax — otherwise the bill itself changes, so void it and ring it up again.
+ * tax rates — otherwise the bill itself changes, so void it and ring it up again.
  */
 export async function changePaymentMethod(actor, id, method) {
   const order = await findOrder(actor.store_id, id)
@@ -1081,6 +1094,18 @@ export async function changePaymentMethod(actor, id, method) {
     if (Math.abs(newTax - charged) > 0.01) {
       throw new ConflictError(
         `${payment.method} and ${method} have a different payment tax, so the bill would change; void it and ring it up again`
+      )
+    }
+  }
+
+  // A tax charged on this sale that has another rate for the new method.
+  const charged_ids = (order.OrderItems || []).flatMap((item) => savedTaxes(item.line_taxes)).filter((tax) => tax.level === "store" && tax.id != null).map((tax) => Number(tax.id))
+  if (charged_ids.length) {
+    const taxes = await StoreTax.findAll({ where: { store_id: order.store_id, tax_number: [...new Set(charged_ids)] } })
+    const differs = taxes.find((tax) => taxValueFor(tax, payment.method) !== taxValueFor(tax, method))
+    if (differs) {
+      throw new ConflictError(
+        `${differs.name} has a different rate for ${payment.method} and ${method}, so the bill would change; void it and ring it up again`
       )
     }
   }

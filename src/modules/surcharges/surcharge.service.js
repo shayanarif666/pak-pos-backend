@@ -121,16 +121,3 @@ export async function deleteSurcharge(storeId, ref) {
   await row.destroy()
   return { id: row.surcharge_number, deleted: true }
 }
-
-/**
- * The active surcharges as the payment-tax engine reads its rates:
- * [{ payment_method, gst_percent (percentage), fixed_amount (fixed, per payment) }].
- */
-export async function surchargeRates(storeId) {
-  const rows = await PaymentSurcharge.findAll({ where: { store_id: storeId, is_active: true } })
-  return rows.map((row) => ({
-    payment_method: row.method,
-    gst_percent: row.type === "percentage" ? Number(row.charges) : 0,
-    fixed_amount: row.type === "fixed" ? Number(row.charges) : 0,
-  }))
-}
