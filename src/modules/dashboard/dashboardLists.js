@@ -281,6 +281,7 @@ export const storeDetail = asyncHandler(async (req, res) => {
     contact_email: store.contact_email,
     contact_phone: store.contact_phone,
     logo_url: store.logo_url || null,
+    favicon_url: store.favicon_url || null,
     currency: store.currency,
     timezone: store.timezone,
     ntn: store.ntn || null,

@@ -200,10 +200,11 @@ export async function updateStoreForManager(storeId, fields) {
     if (fields[key] !== undefined) patch[key] = fields[key]
   }
   if (patch.default_location_id) {
-    const location = await Location.findOne({
-      where: { id: patch.default_location_id, store_id: storeId },
-    })
+    // The location's short number (as the dashboard shows it) or its UUID.
+    const ref = /^\d+$/.test(patch.default_location_id) ? { location_id_int: Number(patch.default_location_id) } : { id: patch.default_location_id }
+    const location = await Location.findOne({ where: { ...ref, store_id: storeId, deleted_at: null } })
     if (!location) throw new NotFoundError("Location not found")
+    patch.default_location_id = location.id
     patch.default_location_id_int = location.location_id_int
   }
   try {

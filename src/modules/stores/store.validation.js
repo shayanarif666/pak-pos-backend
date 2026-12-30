@@ -79,10 +79,10 @@ export function parsePatchStore(body) {
         ? undefined
         : body.default_location_id === null || body.default_location_id === ""
           ? null
-          : UUID_RE.test(String(body.default_location_id))
+          : UUID_RE.test(String(body.default_location_id)) || /^[1-9]\d{0,9}$/.test(String(body.default_location_id))
             ? String(body.default_location_id)
             : (() => {
-                throw new AppError("default_location_id must be a UUID", 400)
+                throw new AppError("default_location_id must be a location's number or UUID", 400)
               })(),
   }
 }
