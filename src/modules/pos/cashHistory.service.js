@@ -5,14 +5,12 @@
  *
  * Sales, refunds and voids are read from the orders themselves; nothing is copied into
  * cash_movements, so a sale can never be counted twice. A batch's lines add up to its expected cash.
- * A sale paid by card / wallet / udhaar has its line too, with nothing in or out of the drawer.
+ * Cash only: what was paid by card, wallet or udhaar has no line (a split bill: its cash part).
  */
 import { Op, QueryTypes } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { Order } from "../orders/order.model.js"
 import { OrderRefund } from "../orders/orderRefund.model.js"
-import { Payment } from "../payments/payment.model.js"
-import { CustomerCreditEntry } from "../customers/customerCreditEntry.model.js"
 import { dateBound } from "../orders/reports.service.js"
 import { money } from "../commerce/pricing.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
@@ -65,12 +63,7 @@ const parts = (batches) => {
     SELECT IF(e.id IS NULL, m.type, 'udhaar'), 4, m.movement_number, m.id, m.occurred_at, m.batch_id, m.location_id, m.staff_id,
       IF(m.type = 'pay_in', m.amount, 0), IF(m.type = 'pay_out', m.amount, 0), 1, CONCAT_WS(' ', m.reason, m.party_name)
     FROM cash_movements m LEFT JOIN customer_credit_entries e ON e.cash_movement_id = m.id AND e.store_id = :store AND e.kind = 'payment'
-    WHERE m.store_id = :store AND m.deleted_at IS NULL${only("m.batch_id")}
-    UNION ALL
-    SELECT 'udhaar', 5, e.payment_number, e.id, COALESCE(e.paid_at, e.created_at), e.batch_id, e.location_id, e.created_by,
-      0, 0, 0, COALESCE(c.name, '')
-    FROM customer_credit_entries e LEFT JOIN customers c ON c.id = e.customer_id
-    WHERE e.store_id = :store AND e.kind = 'payment' AND e.cash_movement_id IS NULL AND e.cancelled_at IS NULL${only("e.batch_id")}`
+    WHERE m.store_id = :store AND m.deleted_at IS NULL${only("m.batch_id")}`
 }
 
 const keyOf = (row) => `${row.step}|${row.row_id}`
@@ -100,18 +93,15 @@ async function balancesOf(store, batchIds) {
 const byId = async (model, ids, options = {}) =>
   new Map((ids.length ? await model.findAll({ where: { id: { [Op.in]: ids } }, ...options }) : []).map((row) => [row.id, row]))
 
-const cashRefund = (refund) => (Array.isArray(refund.payments) ? refund.payments : [{ method: "cash", amount: refund.amount }]).map((row) => ({ method: row.method, amount: Number(row.amount || 0) }))
-
-/** The lines of a page with what they are about: the order, the customer, the methods, the pay in / out. */
+/** The lines of a page with what they are about: the order, the customer, the pay in / out. */
 async function views(store, lines) {
   const ids = (...steps) => lines.filter((line) => steps.includes(line.step)).map((line) => line.row_id)
-  const [refunds, movements, entries, { held, typed }] = await Promise.all([
+  const [refunds, movements, { held, typed }] = await Promise.all([
     byId(OrderRefund, ids(2)),
     byId(CashMovement, ids(4)),
-    byId(CustomerCreditEntry, ids(5)),
     balancesOf(store, [...new Set(lines.map((line) => line.batch_id).filter(Boolean))]),
   ])
-  const orders = await byId(Order, [...new Set([...ids(1, 3), ...[...refunds.values()].map((row) => row.order_id)])], { include: [{ model: Payment }] })
+  const orders = await byId(Order, [...new Set([...ids(1, 3), ...[...refunds.values()].map((row) => row.order_id)])])
   const moves = [...movements.values()]
   const parties = (type) => moves.filter((row) => row.party_type === type).map((row) => row.party_id)
   const refs = await new Refs().loadAll({
@@ -120,7 +110,7 @@ async function views(store, lines) {
     batch: lines.map((line) => line.batch_id),
     device: moves.map((row) => row.device_id),
     supplier: parties("supplier"),
-    customer: [...parties("customer"), ...[...orders.values()].map((row) => row.customer_id), ...[...entries.values()].map((row) => row.customer_id)],
+    customer: [...parties("customer"), ...[...orders.values()].map((row) => row.customer_id)],
   })
   const customerOf = (id) => {
     const row = id ? refs.get("customer", id) : null
@@ -131,17 +121,12 @@ async function views(store, lines) {
     const refund = line.step === 2 ? refunds.get(line.row_id) : null
     const order = orders.get(refund ? refund.order_id : line.row_id) || null
     const movement = movements.has(line.row_id) ? publicCashMovement(movements.get(line.row_id), refs) : null
-    const entry = entries.get(line.row_id)
-    const paid = order ? (order.Payments || []).filter((row) => row.status === "success").map((row) => ({ method: row.method, amount: Number(row.amount) })) : []
     const view = {
       id: `${line.kind}-${line.step}-${line.ref}`,
       type: line.kind,
       number: line.ref,
       occurred_at: line.at,
       order: order ? { id: order.order_number, status: order.order_status } : null,
-      // The whole amount of the sale / refund / payment, whatever it was paid with.
-      amount: money(Number(line.cash_in) + Number(line.cash_out)),
-      payments: [],
       cash_in: Number(line.cash_in),
       cash_out: Number(line.cash_out),
       // What the drawer held after it; null = it did not touch a batch's drawer.
@@ -155,27 +140,21 @@ async function views(store, lines) {
     }
     if (line.step === 0) view.typed_on_batch = typed.get(line.batch_id) || 0
     if (order) view.party = customerOf(order.customer_id)
-    if (line.step === 1 || line.step === 3) {
-      view.amount = Number(order.total_amount)
-      view.payments = paid
-    }
     if (line.step === 1) {
       // Cash handed over and the change given back (only the net stays in the drawer).
       view.cash_given = Number(line.cash_in) > 0 && Number(order.change_due) > 0 ? money(Number(line.cash_in) + Number(order.change_due)) : null
       view.change_given = view.cash_given == null ? null : Number(order.change_due)
-      view.on_credit = money(Math.max(0, Number(order.total_amount) - paid.reduce((total, row) => total + row.amount, 0)))
     }
     if (line.step === 3) view.reason = order.void_reason
-    if (refund) Object.assign(view, { amount: Number(refund.amount), payments: cashRefund(refund), reason: refund.reason })
-    if (movement) Object.assign(view, { reason: movement.reason, party: movement.party, payments: [{ method: "cash", amount: movement.amount }] })
-    if (entry) Object.assign(view, { amount: Number(entry.amount), payments: [{ method: entry.method, amount: Number(entry.amount) }], party: customerOf(entry.customer_id), reason: `Udhaar payment #${entry.payment_number}` })
+    if (refund) view.reason = refund.reason
+    if (movement) Object.assign(view, { reason: movement.reason, party: movement.party })
     return view
   })
 }
 
 /**
- * GET /cash-movements/history — newest first. Filters: types (one or several), drawer=true (only
- * lines that moved cash), locations, staffId, batchId, from / to, q (a number, a reason, a name).
+ * GET /cash-movements/history — newest first, only what moved cash (and each batch's opening).
+ * Filters: types (one or several), locations, staffId, batchId, from / to, q (a number, a reason, a name).
  * summary: the cash of every matching line, by what it was.
  */
 export async function cashHistory(req) {
@@ -183,7 +162,7 @@ export async function cashHistory(req) {
   const scope = await scopeOf(req)
   const pageInfo = pageOf(query)
   const values = { store: scope.store_id, limit: pageInfo.limit, offset: pageInfo.offset }
-  const where = ["1 = 1"]
+  const where = ["(h.cash_in > 0 OR h.cash_out > 0 OR h.kind = 'opening')"]
   const types = listOf(query, "types", "type")
   if (types.length) {
     const bad = types.find((type) => !CASH_HISTORY_TYPES.includes(type))
@@ -191,7 +170,6 @@ export async function cashHistory(req) {
     where.push("h.kind IN (:types)")
     values.types = types
   }
-  if (queryRef(query, "drawer") === "true") where.push("(h.cash_in > 0 OR h.cash_out > 0)")
   const place = (await locationWhere(scope, query)).location_id
   if (place) {
     where.push("h.location_id IN (:places)")
