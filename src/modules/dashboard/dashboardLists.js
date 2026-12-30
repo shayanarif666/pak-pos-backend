@@ -95,7 +95,7 @@ export const weightedLists = asyncHandler(async (req, res) =>
   )
 )
 
-// ---- Categories: Category #, Name, Sold At, Active
+// ---- Categories: Category #, Name, Sold At, Active (and the tax and discount, for the edit form)
 async function soldAtOf(storeId, categories) {
   const numbers = [...new Set(categories.flatMap((row) => row.location_ids || []))]
   const found = numbers.length ? await Location.findAll({ where: { store_id: storeId, location_id_int: { [Op.in]: numbers } }, attributes: ["location_id_int", "name"] }) : []
@@ -109,6 +109,12 @@ async function soldAtOf(storeId, categories) {
 const categoryListRow = (soldAt) => (row) => ({
   id: row.id,
   name: row.name,
+  tax_name: row.tax_name,
+  tax_type: row.tax_type,
+  tax_value: row.tax_value,
+  discount_name: row.discount_name,
+  discount_type: row.discount_type,
+  discount_value: row.discount_value,
   sold_at: soldAt(row),
   is_active: row.is_active !== false,
   status: statusOf(row.is_active),
@@ -117,7 +123,8 @@ const categoryListRow = (soldAt) => (row) => ({
 export const categoryLists = asyncHandler(async (req, res) => {
   const page = await posHistory.categories(req)
   const scope = await posHistory.scopeOf(req)
-  return send(res, map(page, categoryListRow(await soldAtOf(scope.store_id, page.rows))))
+  const rows = page.rows.map(categoryListRow(await soldAtOf(scope.store_id, page.rows)))
+  return res.status(200).json({ success: true, message: "OK", data: rows, pagination: page.pagination, summary: page.summary })
 })
 
 /** GET /categories/:id — the category (as GET /categories gives it), where it is sold, and its products (the /products/lists columns). */

@@ -452,6 +452,21 @@ export async function cashMovementOne(req) {
 }
 
 // ---- 2. Categories ----
+const byNumber = (a, b) => a.category_number - b.category_number
+const CATEGORY_SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name, "en", { sensitivity: "base", numeric: true }) || byNumber(a, b),
+  id_asc: byNumber,
+  id_desc: (a, b) => byNumber(b, a),
+}
+
+/** sort: name (A to Z) | id_asc (1, 2, 3...) | id_desc (newest number first); null = not sent. */
+function categorySort(query) {
+  const sort = queryRef(query, "sort")
+  if (!sort) return null
+  if (!Object.hasOwn(CATEGORY_SORTS, sort)) throw new AppError(`sort must be one of: ${Object.keys(CATEGORY_SORTS).join(", ")}`, 400)
+  return CATEGORY_SORTS[sort]
+}
+
 export async function categories(req) {
   const scope = await scopeOf(req)
   const ids = idsParam(req.query)
@@ -463,14 +478,22 @@ export async function categories(req) {
   for (const ref of wanted) wantedIds.push(await idOf(Location, "location_id_int", scope.store_id, ref, "Location"))
   const active = activeOf(req.query)
   const text = (queryRef(req.query, "q") || "").toLowerCase()
+  const sort = categorySort(req.query)
   const listed = (await listCategories(scope.store_id, scope, { location_id: scope.location_id }))
     .filter(inWindow(req.query, (row) => row.created_at))
     .filter((row) => active === undefined || Boolean(row.is_active) === active)
     .filter((row) => !wantedIds.length || row.location_scope === "all" || (row.location_ids || []).some((id) => wantedIds.includes(id)))
     .filter((row) => !text || [row.name, row.slug, row.description].some((value) => String(value || "").toLowerCase().includes(text)))
     .filter((row) => !ids || ids.includes(row.category_number))
+  // Without sort: sort_order, then the name.
+  if (sort) listed.sort(sort)
   const { items, total } = slicePage(listed, pageInfo)
-  return paged(await posCategories(items), total, pageInfo)
+  const active_total = listed.filter((row) => row.is_active).length
+  return {
+    ...paged(await posCategories(items), total, pageInfo),
+    // Of every matching category, not only this page (GET /categories/lists sends it).
+    summary: { total, all_locations: listed.filter((row) => row.location_scope === "all").length, active: active_total, inactive: total - active_total },
+  }
 }
 
 // ---- 3. Products: a lean list (the detail, GET /products/:id, has everything else) ----
