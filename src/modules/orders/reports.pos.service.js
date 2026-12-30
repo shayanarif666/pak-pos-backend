@@ -716,8 +716,9 @@ function shortSessionId(id) {
 
 /**
  * Z-reports (batch history): each batch worked out from its own sales — orders, gross,
- * discounts, net, tax, refunds, total, takings per payment method, and the drawer:
- * expected cash = opening + cash in − cash out + cash taken − cash refunds; variance = counted − expected.
+ * discounts, net, tax, refunds, total. The takings per payment method and the drawer are the batch's
+ * own running figures: a refund comes off the batch it was paid out of, not the one of its sale.
+ * expected cash = opening + cash in − cash out + cash taken − cash given back; variance = counted − expected.
  */
 async function zReports(actor, query, scope, extra = {}) {
   // Register sessions are POS-only.
@@ -769,14 +770,11 @@ async function zReports(actor, query, scope, extra = {}) {
       const sum = (key) => money(sold.reduce((total, entry) => total + Number(entry.figures[key] || 0), 0))
       const kept = sold.filter((entry) => !entry.figures.fully_refunded)
       const keptSum = (fn) => money(kept.reduce((total, entry) => total + Number(fn(entry.figures) || 0), 0))
-      const methods = paymentBreakdown(sold).rows
-      const takings = (method) => methods.find((m) => m.method === method.toUpperCase())
-      const cashRow = takings("cash")
       const expected = money(
         Number(json.opening_cash || 0) +
           Number(json.cash_in || 0) -
           Number(json.cash_out || 0) +
-          Number(cashRow?.net_amount || 0)
+          Number(json.cash_sales || 0)
       )
       const counted = json.counted_cash == null ? null : Number(json.counted_cash)
       return {
@@ -801,10 +799,10 @@ async function zReports(actor, query, scope, extra = {}) {
         surcharge: keptSum((f) => f.taxes.payment_method_tax.total),
         refunds: sum("refunded"),
         total_sales: keptSum((f) => f.total),
-        cash_sales: money(cashRow?.net_amount || 0),
-        card_sales: money(takings("card")?.net_amount || 0),
-        jazzcash_sales: money(takings("jazzcash")?.net_amount || 0),
-        easypaisa_sales: money(takings("easypaisa")?.net_amount || 0),
+        cash_sales: money(json.cash_sales || 0),
+        card_sales: money(json.card_sales || 0),
+        jazzcash_sales: money(json.jazzcash_sales || 0),
+        easypaisa_sales: money(json.easypaisa_sales || 0),
         cash_in: money(json.cash_in || 0),
         cash_out: money(json.cash_out || 0),
         expected_cash: expected,

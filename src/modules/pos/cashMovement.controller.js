@@ -7,10 +7,17 @@ import { CashMovement } from "./cashMovement.model.js"
 import { parseCreateCashMovement, parsePatchCashMovement } from "./cashMovement.validation.js"
 import * as cashService from "./cashMovement.service.js"
 import * as posHistory from "./posHistory.service.js"
+import { cashHistory } from "./cashHistory.service.js"
 
 /** GET /cash-movements — a page of movements, with the summary of every matching one. */
 export const list = asyncHandler(async (req, res) => {
   const result = await posHistory.cashMovements(req)
+  return res.status(200).json({ success: true, message: "OK", data: result.rows, pagination: result.pagination, summary: result.summary })
+})
+
+/** GET /cash-movements/history — everything that moved a drawer's cash: sales, refunds, voids, udhaar, Pay In / Out (dashboard). */
+export const history = asyncHandler(async (req, res) => {
+  const result = await cashHistory(req)
   return res.status(200).json({ success: true, message: "OK", data: result.rows, pagination: result.pagination, summary: result.summary })
 })
 

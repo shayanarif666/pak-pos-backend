@@ -546,6 +546,7 @@ export async function voidOrder(actor, id, fields) {
   return sequelize.transaction(async (transaction) => {
     await restockOrder(order, actor, { transaction })
     await reverseCredit(order, actor, { transaction })
+    let batch_adjusted = false
     if (order.register_session_id) {
       const session = await RegisterSession.findByPk(order.register_session_id, {
         transaction,
@@ -560,6 +561,7 @@ export async function voidOrder(actor, id, fields) {
           },
           { transaction }
         )
+        batch_adjusted = true
       }
     }
     await order.update(
@@ -582,6 +584,8 @@ export async function voidOrder(actor, id, fields) {
       user_id: actor.id,
       channel: order.channel,
       note: fields.reason,
+      // Whether the batch gave the money back (false: it was closed, its drawer already counted).
+      after_data: { batch_adjusted },
     })
     return publicOrder(await findOrder(store.id, id))
   })
@@ -893,6 +897,7 @@ export async function refundOrderItem(actor, id, fields) {
           },
           { transaction }
         )
+        await refund.update({ register_session_id: session.id }, { transaction })
       }
     }
 
@@ -1462,8 +1467,9 @@ export async function refundPosOrder(actor, id, fields, { complete = false, chec
         { transaction }
       )
     }
-    // The money leaves the batch it was paid out of (the drawer open now).
-    if (session && session.status === "open") {
+    // The money leaves the batch it was paid out of. A closed one too (the till synced the refund
+    // after closing), as with a late sale: its expected cash and variance follow.
+    if (session) {
       await applySessionSale(
         session,
         { payments: fields.payments.filter((row) => row.method !== "credit"), total, reverse: true },

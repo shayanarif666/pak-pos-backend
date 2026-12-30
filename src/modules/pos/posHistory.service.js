@@ -57,7 +57,7 @@ import { StockTransferItem } from "../inventory/stockTransferItem.model.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 
 const isNumber = (ref) => /^\d+$/.test(String(ref ?? "").trim())
-const queryRef = (query, ...keys) => {
+export const queryRef = (query, ...keys) => {
   for (const key of keys) {
     const value = query[key]
     if (value !== undefined && value !== null && String(value).trim() !== "") return String(value).trim()
@@ -78,7 +78,7 @@ export async function scopeOf(req) {
 }
 
 /** A row reference (short number or UUID) as the row's UUID, or null when not sent. */
-async function idOf(model, column, storeId, ref, label) {
+export async function idOf(model, column, storeId, ref, label) {
   if (!ref) return null
   if (!isNumber(ref)) return ref
   const row = await model.findOne({ where: { store_id: storeId, [column]: Number(ref) }, attributes: ["id"] })
@@ -150,7 +150,7 @@ function inWindow(query, dateOf) {
 const atLocation = (scope) => (scope.location_id ? { location_id: scope.location_id } : {})
 
 /** A list in a query: "1,2" | [1, 2] | a key repeated (?locations=1&locations=2) | locations[]=1 — as strings, no repeats. */
-function listOf(query, ...keys) {
+export function listOf(query, ...keys) {
   const out = []
   for (const key of keys) {
     const value = query[key]
@@ -167,7 +167,7 @@ function listOf(query, ...keys) {
  * The locations of a list: a store admin names any number of them with locations (numbers or UUIDs:
  * ?locations=1,2); without it every location (or the one location_id). A manager / cashier always only their own.
  */
-async function locationWhere(scope, query) {
+export async function locationWhere(scope, query) {
   if (scope.role !== "store_admin") return atLocation(scope)
   const refs = listOf(query, "locations", "location_ids", "locationIds")
   if (!refs.length) return atLocation(scope)
@@ -227,7 +227,7 @@ async function staffConditions(scope, query, { column, numberColumn, roles }) {
   }
   return conditions.length ? { [Op.and]: conditions } : {}
 }
-const staffOf = (scope, query) =>
+export const staffOf = (scope, query) =>
   idOf(User, "user_number", scope.store_id, queryRef(query, "staffId", "staff_id"), "Staff member")
 
 // ---- Pagination: ?page (from 1) & limit (1–200, default 20) on every list ----
@@ -257,7 +257,7 @@ export function pageFor(query, ids) {
   return ids ? { page: 1, limit: Math.max(1, ids.length), offset: 0 } : pageOf(query)
 }
 
-function paged(rows, total, { page, limit }) {
+export function paged(rows, total, { page, limit }) {
   return { rows, pagination: { page, limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) } }
 }
 

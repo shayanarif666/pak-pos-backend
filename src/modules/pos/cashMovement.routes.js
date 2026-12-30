@@ -5,7 +5,7 @@ import { authorize } from "../../shared/middlewares/authorize.middleware.js"
 import { requestScope } from "../../shared/middlewares/requestScope.middleware.js"
 import { requireTenantStore, tenantMiddleware } from "../../shared/middlewares/tenant.middleware.js"
 import { bulkPatch } from "../../shared/middlewares/bulkPatch.middleware.js"
-import { create, createBulk, getOne, list, patchBulk, patchOne, remove } from "./cashMovement.controller.js"
+import { create, createBulk, getOne, history, list, patchBulk, patchOne, remove } from "./cashMovement.controller.js"
 
 const router = Router()
 
@@ -13,6 +13,7 @@ const router = Router()
 router.use(authMiddleware, authorize("store_admin", "manager", "cashier"), tenantMiddleware, requireTenantStore)
 
 router.get("/", list)
+router.get("/history", history)
 router.post("/", requestScope(), create)
 router.post("/bulk", requestScope(), createBulk)
 // PATCH /bulk takes the body of its POST (storeId, items[] with the POST field names + id).
