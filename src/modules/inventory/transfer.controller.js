@@ -1,6 +1,7 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
-import * as transferService from "./transfer.service.js"
+import * as service from "./transfer.service.js"
+import { retryOnDeadlock } from "../../db/sequelize.js"
 import { resolveStaff } from "../../shared/utils/staff.util.js"
 import { posTransfer, posTransfers } from "../pos/posResponses.js"
 import { bulkStatus, posBulkResponse, extractBulkItems, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
@@ -10,6 +11,19 @@ import { StockTransfer } from "./stockTransfer.model.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { bulkUpdateResponse, runBulkUpdate, uuidOfNumber } from "../../shared/utils/bulkUpdate.util.js"
 import { posShape } from "../../shared/utils/posShape.js"
+
+// Every change moves stock rows other requests may hold: it is tried again when MySQL reports a deadlock.
+const retried = (fn) => (...args) => retryOnDeadlock(() => fn(...args))
+const transferService = {
+  listTransfers: service.listTransfers,
+  getTransferView: service.getTransferView,
+  createTransfer: retried(service.createTransfer),
+  replaceTransfer: retried(service.replaceTransfer),
+  updateTransfer: retried(service.updateTransfer),
+  receiveTransfer: retried(service.receiveTransfer),
+  cancelTransfer: retried(service.cancelTransfer),
+  deleteTransfer: retried(service.deleteTransfer),
+}
 
 // The acting user with the request's location (a manager / cashier: their own).
 const actorOf = (req, staff = req.user) => ({

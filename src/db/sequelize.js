@@ -39,3 +39,25 @@ export function wholeTransaction(fn) {
     return fn(transaction)
   })
 }
+
+const DEADLOCK_TRIES = 5
+const isDeadlock = (err) => (err?.original || err?.parent || err)?.code === "ER_LOCK_DEADLOCK"
+
+/**
+ * Runs fn, and again when MySQL gave up its transaction because another request held the same rows (two
+ * people moving the same product at once): nothing of it was saved. fn must read what it needs itself and
+ * save in one transaction. Inside an open transaction it runs once: that whole transaction is gone.
+ */
+export async function retryOnDeadlock(fn) {
+  const outer = namespace.get("transaction")
+  if (outer && !outer.finished) return fn()
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fn()
+    } catch (err) {
+      if (attempt >= DEADLOCK_TRIES || !isDeadlock(err)) throw err
+      // A short, uneven wait: the same two requests do not meet again.
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt + Math.random() * 60))
+    }
+  }
+}
