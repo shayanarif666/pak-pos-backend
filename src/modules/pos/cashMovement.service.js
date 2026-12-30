@@ -15,7 +15,7 @@ import { Location } from "../locations/location.model.js"
 import { applySessionCash, findSaleSession } from "./registerSession.service.js"
 import { Refs } from "./posResponses.js"
 import { nextCashMovementNumber } from "../../shared/utils/counter.util.js"
-import { writeAudit } from "../../shared/utils/audit.util.js"
+import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
 import { moneyText } from "../stores/currency.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -159,7 +159,7 @@ export async function findCashMovement(actor, ref, transaction) {
 
 // ---------------------------------------------------------------- writing
 
-function audit(actor, row, action, note) {
+function audit(actor, row, action, note, changed = {}) {
   return writeAudit({
     action,
     entity_type: "cash_movements",
@@ -171,6 +171,7 @@ function audit(actor, row, action, note) {
     user_id: actor.id,
     channel: "web",
     note,
+    ...changed,
   })
 }
 
@@ -265,6 +266,7 @@ export async function createCashMovement(store, actor, input) {
 export async function updateCashMovement(actor, ref, input) {
   const found = await findCashMovement(actor, ref)
   await assertNotPayment(found)
+  let changed
   await sequelize.transaction(async (transaction) => {
     const row = await CashMovement.findByPk(found.id, { transaction, lock: transaction.LOCK.UPDATE })
     const storeId = row.store_id
@@ -289,11 +291,12 @@ export async function updateCashMovement(actor, ref, input) {
     }
     // The old figures off the old batch, the new ones onto the (maybe new) batch.
     await applySessionCash(row.batch_id, { type: row.type, amount: row.amount, reverse: true }, { transaction })
+    changed = changesOf(row, patch)
     await row.update(patch, { transaction })
     await applySessionCash(row.batch_id, { type: row.type, amount: row.amount }, { transaction })
   })
   const row = await CashMovement.findByPk(found.id)
-  await audit(actor, row, "update", `${await label(row)} edited`)
+  await audit(actor, row, "update", `${await label(row)} edited`, changed)
   return viewOf(found.id)
 }
 

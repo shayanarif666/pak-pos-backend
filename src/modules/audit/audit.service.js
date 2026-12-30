@@ -76,13 +76,25 @@ function auditIncludes({ withStore = false } = {}) {
   return include
 }
 
+// What belongs to the whole store and a manager works with too: seen by every manager. Entries of the
+// account itself (store settings, license, backups, uploads, staff of no location) stay the owner's.
+const SHARED_RECORDS = [
+  "products", "product_stocks", "categories", "suppliers", "customers", "customer_payments", "reviews", "offers", "coupons",
+  "order_discounts", "bulk_discounts", "bundle_discounts", "store_taxes", "payment_method_surcharges", "currencies",
+]
+
 export async function listStoreAudit(actor, query = {}) {
   if (!actor?.store_id) throw new ForbiddenError("No store on this account")
   const where = listWhere(query, { store_id: actor.store_id })
-  // Managers are locked to their assigned location (query cannot widen scope).
+  // Managers: their location, what they did themselves, and the records every location shares.
   if (actor.role === "manager") {
     if (!actor.location_id) return []
-    where.location_id = actor.location_id
+    delete where.location_id
+    where[Op.or] = [
+      { location_id: actor.location_id },
+      { user_id: actor.id },
+      { location_id: null, entity_type: SHARED_RECORDS },
+    ]
   }
   const limit = Number(query.limit) > 0 ? Math.min(Number(query.limit), 500) : 200
   const rows = await AuditLog.findAll({

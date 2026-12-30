@@ -5,6 +5,7 @@ import {
   publicUpload,
   uploadImageBuffer,
 } from "../../shared/utils/cloudinary.util.js"
+import { writeAudit } from "../../shared/utils/audit.util.js"
 import { parseUploadQuery } from "./upload.validation.js"
 
 export const create = asyncHandler(async (req, res) => {
@@ -14,6 +15,20 @@ export const create = asyncHandler(async (req, res) => {
   const result = await uploadImageBuffer(req.file.buffer, {
     folder: `pak-pos/${storeId}/${kind}`,
     filename: req.file.originalname,
+  })
+  await writeAudit({
+    action: "create",
+    entity_type: "uploads",
+    store_id: req.auth?.store_id,
+    store_id_int: req.auth?.store_number,
+    location_id: req.auth?.location_id,
+    location_id_int: req.auth?.location_number,
+    user_id: req.user.id,
+    channel: "web",
+    ip_address: req.ip,
+    user_agent: req.get("user-agent"),
+    note: `Image uploaded (${kind}): ${req.file.originalname}`,
+    after_data: { kind, url: result.secure_url, bytes: result.bytes },
   })
   return apiResponse(res, 201, "File uploaded", publicUpload(result))
 })

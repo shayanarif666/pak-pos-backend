@@ -1,6 +1,8 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import * as authService from "./auth.service.js"
+import { AppError } from "../../shared/errors/AppError.js"
+import { writeAudit } from "../../shared/utils/audit.util.js"
 
 function requestMeta(req) {
   return {
@@ -37,7 +39,29 @@ export const verifyPin = asyncHandler(async (req, res) => {
     store_id: req.auth?.store_id || req.user.store_id,
     location_id: req.auth?.location_id || req.user.location_id,
   }
-  const data = await authService.verifyPin(actor, req.body?.pin)
+  let data
+  try {
+    data = await authService.verifyPin(actor, req.body?.pin)
+  } catch (err) {
+    // Whose PIN was tried is not known: the entry names the account signed in on the till.
+    if (err instanceof AppError && err.statusCode !== 400) {
+      await writeAudit({
+        action: "login_failed",
+        entity_type: "users",
+        store_id: actor.store_id,
+        store_id_int: req.auth?.store_number,
+        location_id: actor.location_id,
+        location_id_int: req.auth?.location_number,
+        device_id: req.auth?.device_id,
+        user_id: req.user.id,
+        channel: req.auth?.channel || "pos",
+        ip_address: req.ip,
+        user_agent: req.get("user-agent"),
+        note: `PIN refused: ${err.message}`,
+      })
+    }
+    throw err
+  }
   return apiResponse(res, 200, "PIN Verify Successfully", data)
 })
 
@@ -67,7 +91,7 @@ export const registerCustomer = asyncHandler(async (req, res) => {
 })
 
 export const forgotPassword = asyncHandler(async (req, res) => {
-  const data = await authService.forgotPassword(req.body)
+  const data = await authService.forgotPassword(req.body, requestMeta(req))
   return apiResponse(res, 200, data.message, {
     reset_token: data.reset_token || null,
   })

@@ -2,7 +2,7 @@ import { Op } from "sequelize"
 import { StaffSession } from "./staffSession.model.js"
 import { Location } from "../locations/location.model.js"
 import { getStoreForManager } from "../stores/store.service.js"
-import { writeAudit } from "../../shared/utils/audit.util.js"
+import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
 import { nextStaffSessionNumber } from "../../shared/utils/counter.util.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -140,14 +140,18 @@ export async function updateStaffSession(actor, id, fields) {
   const end = clockOut ?? row.clock_out_at
   if (end && start && new Date(end) <= new Date(start)) throw new AppError("clock_out_at must be after clock_in_at", 400)
 
-  await row.update({
+  const patch = {
     ...(clockIn ? { clock_in_at: clockIn } : {}),
     ...(clockOut ? { clock_out_at: clockOut, status: "clock_out" } : {}),
     ...(inDevice !== undefined ? { device_id: inDevice } : {}),
     ...(outDevice !== undefined ? { clock_out_device_id: outDevice } : {}),
-  })
+  }
+  const changed = changesOf(row, patch)
+  await row.update(patch)
   const staff = await User.findByPk(row.user_id, { attributes: ["id", "user_number", "name", "role"] })
   await writeAudit({
+    ...changed,
+    note: `session #${row.session_number} of ${staff?.name || "staff"} edited`,
     action: "update",
     entity_type: "staff_sessions",
     entity_id: row.id,

@@ -11,6 +11,11 @@ export function requestContext(req, res, next) {
   storage.run({ req }, next)
 }
 
+/** The current request's own object: { req } and what others keep on it (the audit buffer); null outside one. */
+export function currentRequest() {
+  return storage.getStore() || null
+}
+
 /** The current request's origin: { deviceId (a POS token's device UUID), actorId }, or nulls. */
 export function currentOrigin() {
   const req = storage.getStore()?.req

@@ -55,6 +55,7 @@ import { AuditLog } from "../modules/audit/auditLog.model.js"
 import "../modules/sync/localId.model.js"
 import { Counter } from "../shared/utils/counter.model.js"
 import { registerModelEvents } from "../realtime/modelEvents.js"
+import { registerAuditHooks } from "../modules/audit/auditHooks.js"
 
 let associated = false
 
@@ -279,6 +280,8 @@ export function registerModels() {
 
   // Real-time sync: the model hooks that publish the Phase 4 events.
   registerModelEvents()
+  // Audit logs of every write that has no writeAudit() of its own.
+  registerAuditHooks()
 }
 
 export {

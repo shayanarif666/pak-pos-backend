@@ -1,4 +1,5 @@
 import { sequelize } from "../../db/sequelize.js"
+import { writeAudit } from "../../shared/utils/audit.util.js"
 import { publish } from "../../realtime/publish.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -257,9 +258,13 @@ export async function deleteExpiredTrialStores() {
   const cutoff = new Date(Date.now() - TRIAL_DECISION_DAYS * 24 * 60 * 60 * 1000)
   const stores = await Store.findAll({
     where: { status: "trial", trial_ends_at: { [Op.lt]: cutoff } },
-    attributes: ["id"],
+    attributes: ["id", "store_id_int", "name"],
   })
-  for (const store of stores) await deleteStoreData(store.id)
+  for (const store of stores) {
+    await deleteStoreData(store.id)
+    // Without store_id: the store's own entries went with it.
+    await writeAudit({ actor_type: "system", action: "delete", entity_type: "stores", entity_id: store.id, note: `Trial store ${store.name} (#${store.store_id_int}) deleted: no plan bought in time` })
+  }
   return stores.length
 }
 

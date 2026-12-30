@@ -1,9 +1,23 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
+import { writeAudit } from "../../shared/utils/audit.util.js"
+import { Store } from "../stores/store.model.js"
 import * as adminService from "./admin.service.js"
 import * as adminDataService from "./adminData.service.js"
 import * as licenseService from "../stores/license.service.js"
 import * as deviceService from "../pos/posDevice.service.js"
+
+/** Raw SQL deletes: no model hook sees them, so each writes its own entry (after the wipe, or it would go too). */
+const auditWipe = (req, fields) =>
+  writeAudit({
+    action: "delete",
+    user_id: req.user.id,
+    channel: "web",
+    ip_address: req.ip,
+    user_agent: req.get("user-agent"),
+    ...fields,
+    note: `${fields.note} (by ${req.user.name})`,
+  })
 
 export const registerSuperAdmin = asyncHandler(async (req, res) => {
   const data = await adminService.registerSuperAdmin(req.body, req.user || null)
@@ -18,21 +32,26 @@ export const listDataModules = asyncHandler(async (_req, res) => {
 /** DELETE /admin/stores/:storeId/data — clears one store data (the store and its admin stay). */
 export const clearStoreData = asyncHandler(async (req, res) => {
   const data = await adminDataService.clearStoreData(req.params.storeId)
+  const store = await Store.findOne({ where: { store_id_int: data.store.id } })
+  await auditWipe(req, { entity_type: "stores", entity_id: store?.id, store_id: store?.id, store_id_int: store?.store_id_int, note: `All data of store ${data.store.name} cleared`, before_data: data })
   return apiResponse(res, 200, "Store data cleared", data)
 })
 
-export const deleteAllDbData = asyncHandler(async (_req, res) => {
+export const deleteAllDbData = asyncHandler(async (req, res) => {
   const data = await adminDataService.deleteAllDbData()
+  await auditWipe(req, { entity_type: "database", note: "Whole database cleared", before_data: data })
   return apiResponse(res, 200, "All database rows deleted", data)
 })
 
 export const deleteModuleAll = asyncHandler(async (req, res) => {
   const data = await adminDataService.deleteModuleAll(req.params.module)
+  await auditWipe(req, { entity_type: data.module, note: `Every row of ${data.module} deleted`, before_data: data })
   return apiResponse(res, 200, `${req.params.module} rows deleted`, data)
 })
 
 export const deleteModuleById = asyncHandler(async (req, res) => {
   const data = await adminDataService.deleteModuleById(req.params.module, req.params.id)
+  await auditWipe(req, { entity_type: data.module, entity_id: data.id, note: `One row of ${data.module} deleted`, before_data: data })
   return apiResponse(res, 200, "Row deleted", data)
 })
 
@@ -41,6 +60,7 @@ export const bulkDeleteModule = asyncHandler(async (req, res) => {
     req.params.module,
     req.body.ids
   )
+  await auditWipe(req, { entity_type: data.module, note: `${data.ids.length} row(s) of ${data.module} deleted`, before_data: data })
   return apiResponse(res, 200, "Rows deleted", data)
 })
 

@@ -13,7 +13,6 @@ import { nextUserNumber } from "../../shared/utils/counter.util.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { StaffSession } from "../pos/staffSession.model.js"
-import { writeAudit } from "../../shared/utils/audit.util.js"
 
 const LISTABLE_ROLES = ["store_admin", "manager", "cashier"]
 const CREATABLE_ROLES = ["manager", "cashier"]
@@ -213,18 +212,6 @@ export async function deleteStaff(actor, id) {
     { status: "clock_out", clock_out_at: now },
     { where: { store_id: user.store_id, user_id: user.id, status: "clock_in" } }
   )
-  await writeAudit({
-    action: "delete",
-    entity_type: "users",
-    entity_id: user.id,
-    store_id: user.store_id,
-    store_id_int: user.store_id_int,
-    location_id: user.location_id,
-    location_id_int: user.location_id_int,
-    user_id: actor.id,
-    channel: "web",
-    note: `staff ${user.name} deleted (soft)`,
-  })
   return { id: user.user_number, deleted: true }
 }
 

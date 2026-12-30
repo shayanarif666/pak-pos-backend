@@ -5,7 +5,7 @@ import { PosDevice } from "./posDevice.model.js"
 import { getLocation } from "../locations/location.service.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { money } from "../commerce/pricing.service.js"
-import { writeAudit } from "../../shared/utils/audit.util.js"
+import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
 import { StaffSession } from "./staffSession.model.js"
 import { nextSessionNumber } from "../../shared/utils/counter.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
@@ -496,8 +496,10 @@ export async function updateBatch(actor, ref, input = {}) {
     if (patch.counted_cash !== undefined) patch.closing_cash = patch.counted_cash
     patch.cash_variance = money(Number(patch.closing_cash ?? next.closing_cash ?? counted) - expected)
   }
+  const changed = changesOf(row, patch)
   await row.update(patch)
   await writeAudit({
+    ...changed,
     action: "update",
     entity_type: "register_sessions",
     entity_id: row.id,

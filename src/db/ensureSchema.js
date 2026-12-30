@@ -63,6 +63,7 @@ import * as stockLooseQty from "./migrations/20261228100000-stock-loose-qty.js"
 import * as localIds from "./migrations/20261229120000-local-ids.js"
 import * as customerPayments from "./migrations/20261229150000-customer-payments.js"
 import * as taxMethodValues from "./migrations/20261230120000-tax-method-values.js"
+import * as auditLoginFailed from "./migrations/20261230130000-audit-login-failed.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -190,6 +191,8 @@ const REQUIRED = [
   customerPayments,
   // store_taxes.method_values (a tax's rate per payment method) and payments.line_tax_amount.
   taxMethodValues,
+  // audit_logs.action login_failed (a wrong password or PIN).
+  auditLoginFailed,
 ]
 
 export async function ensureSchema() {

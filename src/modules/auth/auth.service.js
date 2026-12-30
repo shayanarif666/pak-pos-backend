@@ -566,10 +566,44 @@ export async function assertStaffLicense(user) {
   }
 }
 
+/** A refused sign-in: one entry per account with that email (its store sees it), else a platform one. */
+async function auditFailedLogin(input, meta, reason) {
+  const accounts = await User.findAll({ where: { email: input.email, deleted_at: null }, limit: 5 })
+  for (const user of accounts.length ? accounts : [null]) {
+    await writeAudit({
+      actor_type: user ? "user" : "system",
+      action: "login_failed",
+      entity_type: "users",
+      entity_id: user?.id,
+      store_id: user?.store_id,
+      store_id_int: user?.store_id_int,
+      location_id: user?.location_id,
+      location_id_int: user?.location_id_int,
+      user_id: user?.id,
+      channel: input.channel,
+      ip_address: meta.ip,
+      user_agent: meta.userAgent,
+      note: `Sign-in with ${input.email} refused: ${reason}`,
+    })
+  }
+}
+
+async function checkLogin(input) {
+  const found = await resolveLoginUser(input)
+  await verifyCredentials(found.user, input)
+  await assertStaffLicense(found.user)
+  return found
+}
+
 export async function login(input, meta = {}) {
-  const { user, channel, pos } = await resolveLoginUser(input)
-  await verifyCredentials(user, input)
-  await assertStaffLicense(user)
+  let found
+  try {
+    found = await checkLogin(input)
+  } catch (err) {
+    if (err instanceof AppError) await auditFailedLogin(input, meta, err.message)
+    throw err
+  }
+  const { user, channel, pos } = found
 
   const last_login_at = new Date()
   const tokens = await startSession(user, { pos, channel, meta })
@@ -798,7 +832,7 @@ async function resolveUserByStoreScope({ email, store_slug, license_key }) {
   return matches[0] || null
 }
 
-export async function forgotPassword(input) {
+export async function forgotPassword(input, meta = {}) {
   const generic = {
     message: "If the account exists, a reset token was issued",
   }
@@ -818,6 +852,20 @@ export async function forgotPassword(input) {
   if (!user || !user.is_active) return generic
 
   const token = await issueAuthToken(user, "password_reset", RESET_TTL_MS)
+  await writeAudit({
+    action: "update",
+    entity_type: "users",
+    entity_id: user.id,
+    store_id: user.store_id,
+    store_id_int: user.store_id_int,
+    location_id: user.location_id,
+    location_id_int: user.location_id_int,
+    user_id: user.id,
+    channel: "web",
+    ip_address: meta.ip,
+    user_agent: meta.userAgent,
+    note: `Password reset asked for ${user.name}`,
+  })
   await sendPasswordResetEmail(user, token)
   return { ...generic, reset_token: maybeRevealToken(token) }
 }

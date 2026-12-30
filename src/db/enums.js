@@ -189,6 +189,7 @@ export const AUDIT_ACTION = [
   "license_activate",
   "backup",
   "restore",
+  "login_failed",
 ]
 export const TRANSFER_STATUS = ["pending", "on_the_way", "completed", "cancelled"]
 export const LEDGER_ENTRY_TYPE = ["debit", "credit"]
