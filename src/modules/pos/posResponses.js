@@ -1017,6 +1017,9 @@ export async function posProducts(views) {
         pack_selling_price: num(row.pack_selling_price),
         sell_loose: Boolean(row.sell_loose),
         is_weight_based: Boolean(row.is_weight_based),
+        // Its own low stock level and what it counts (pack | unit).
+        low_stock_threshold: num(row.low_stock_threshold),
+        low_stock_unit: row.low_stock_unit ?? thresholdUnit(row),
         // Its own image; null = use the product's image.
         image: row.image || null,
         // The colours it comes in (hex codes).
@@ -1050,13 +1053,16 @@ export async function posProducts(views) {
       // true when a live bulk discount is on it (or on one of its variants).
       has_bulk_discount: level.bulks.length > 0,
       low_stock_threshold: num(view.low_stock_threshold),
-      // What the low stock level counts (pack | unit); null with variants (each variant's is in GET /products/stock).
+      // What the low stock level counts (pack | unit); null with variants (each variant has its own).
       low_stock_unit: view.has_variants ? null : thresholdUnit(view),
       total_price_each_unit: num(view.total_price_each_unit),
       total_pack_price: num(view.total_pack_price),
       // A product without variants carries its own figures (per one pack / one unit); with variants each variant does.
       ...(productFigures || {}),
       has_product_discount: Boolean(view.has_product_discount),
+      // What was set on the product itself (discounts / taxes list everything that applies). With variants they reach every variant.
+      product_discount: ownDiscount ? { name: view.discount_name || null, type: ownDiscount.type, value: Number(ownDiscount.value), applies_to: ownDiscount.applies_to } : null,
+      product_taxes: (view.taxes || []).map((tax) => ({ name: tax.name || null, type: tax.type, value: Number(tax.value) })),
       // A product without variants: every discount that applies to it (product, category, bulk). With variants: on each variant.
       ...(view.has_variants ? {} : { discounts: discountsOf(level, ownDiscount ? { ...ownDiscount, name: view.discount_name, source: "product" } : null, bulkOf(level, null)) }),
       has_product_tax: (view.taxes || []).length > 0,
@@ -1069,6 +1075,7 @@ export async function posProducts(views) {
       is_active: Boolean(view.is_active),
       is_pos_visible: view.is_pos_visible !== false,
       is_web_visible: view.is_web_visible !== false,
+      is_published: Boolean(view.is_published),
     }
   })
 }

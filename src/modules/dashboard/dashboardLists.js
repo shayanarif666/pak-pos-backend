@@ -75,7 +75,10 @@ const productListRow = (product) => ({
   status: statusOf(product.is_active),
 })
 
-export const productLists = asyncHandler(async (req, res) => send(res, map(await posHistory.products(req), productListRow)))
+export const productLists = asyncHandler(async (req, res) => {
+  const page = await posHistory.products(req)
+  return res.status(200).json({ success: true, message: "OK", data: page.rows.map(productListRow), pagination: page.pagination, summary: page.summary })
+})
 
 // ---- Weighted products: Product (title), Category (name), Price (unit), Cost (unit)
 export const weightedLists = asyncHandler(async (req, res) =>

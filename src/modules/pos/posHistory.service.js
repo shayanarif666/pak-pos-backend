@@ -459,12 +459,19 @@ const CATEGORY_SORTS = {
   id_desc: (a, b) => byNumber(b, a),
 }
 
+const byProductNumber = (a, b) => a.product_number - b.product_number
+const PRODUCT_SORTS = {
+  name: (a, b) => a.title.localeCompare(b.title, "en", { sensitivity: "base", numeric: true }) || byProductNumber(a, b),
+  id_asc: byProductNumber,
+  id_desc: (a, b) => byProductNumber(b, a),
+}
+
 /** sort: name (A to Z) | id_asc (1, 2, 3...) | id_desc (newest number first); null = not sent. */
-function categorySort(query) {
+function sortOf(query, sorts) {
   const sort = queryRef(query, "sort")
   if (!sort) return null
-  if (!Object.hasOwn(CATEGORY_SORTS, sort)) throw new AppError(`sort must be one of: ${Object.keys(CATEGORY_SORTS).join(", ")}`, 400)
-  return CATEGORY_SORTS[sort]
+  if (!Object.hasOwn(sorts, sort)) throw new AppError(`sort must be one of: ${Object.keys(sorts).join(", ")}`, 400)
+  return sorts[sort]
 }
 
 export async function categories(req) {
@@ -478,7 +485,7 @@ export async function categories(req) {
   for (const ref of wanted) wantedIds.push(await idOf(Location, "location_id_int", scope.store_id, ref, "Location"))
   const active = activeOf(req.query)
   const text = (queryRef(req.query, "q") || "").toLowerCase()
-  const sort = categorySort(req.query)
+  const sort = sortOf(req.query, CATEGORY_SORTS)
   const listed = (await listCategories(scope.store_id, scope, { location_id: scope.location_id }))
     .filter(inWindow(req.query, (row) => row.created_at))
     .filter((row) => active === undefined || Boolean(row.is_active) === active)
@@ -506,6 +513,7 @@ export async function products(req) {
   // ids: only these products (product numbers), read straight from the database.
   const numbers = idsParam(req.query)
   const pageInfo = pageFor(req.query, numbers)
+  const sort = sortOf(req.query, PRODUCT_SORTS)
   // The categories are filtered below (a list), q is searched by listProducts.
   const query = { ...req.query }
   delete query.categoryId
@@ -549,8 +557,15 @@ export async function products(req) {
     listed = listed.filter((view) => (view.has_variants ? view.variants || [] : [view]).some((row) => types.some((type) => isType(type, row))))
   }
 
+  // Without sort: the newest product first.
+  if (sort) listed.sort(sort)
   const { items, total } = slicePage(listed, pageInfo)
-  return paged(await posProducts(items), total, pageInfo)
+  const active = listed.filter((row) => row.is_active).length
+  return {
+    ...paged(await posProducts(items), total, pageInfo),
+    // Of every matching product, not only this page (GET /products/lists sends it).
+    summary: { total, with_variants: listed.filter((row) => row.has_variants).length, active, inactive: total - active },
+  }
 }
 
 // ---- 4 / 13. Orders: ?status=completed | pending | cancelled (cancelled + voided) | refunded ----
