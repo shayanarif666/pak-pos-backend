@@ -29,6 +29,7 @@ import { listSuppliers } from "../inventory/supplier.service.js"
 import { loadLocation } from "../catalog/productStock.service.js"
 import { clockStatusOf } from "./staffSession.service.js"
 import {
+  currencyFor,
   num,
   numbersOf,
   one,
@@ -1122,6 +1123,8 @@ export async function transactions(req) {
  */
 export async function transactionRows(rows) {
   const refs = await new Refs().loadAll({ order: rows.map((row) => row.order_id), location: rows.map((row) => row.location_id) })
+  // The store's one currency, as on its orders and refunds.
+  const currency = await currencyFor(rows.map((row) => row.store_id))
   return rows.map((row) => ({
     id: row.transaction_number,
     reference: row.gateway_transaction_id || null,
@@ -1131,7 +1134,7 @@ export async function transactionRows(rows) {
     amount: num(row.amount),
     tax_amount: row.line_tax_amount == null ? null : num(row.line_tax_amount),
     surcharge_amount: num(row.tax_amount) ?? 0,
-    currency: row.currency,
+    currency: currency(row.store_id),
     status: row.status,
     paid_at: row.paid_at,
   }))

@@ -162,7 +162,7 @@ export class Refs {
 }
 
 /** Currency code by store id, for the stores of a list (one query). */
-async function currencyFor(storeIds) {
+export async function currencyFor(storeIds) {
   const ids = [...new Set(storeIds.filter(Boolean))]
   const stores = ids.length ? await Store.findAll({ where: { id: { [Op.in]: ids } }, attributes: ["id", "currency"] }) : []
   const byId = new Map(stores.map((store) => [store.id, store.currency || "PKR"]))

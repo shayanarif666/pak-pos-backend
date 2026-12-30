@@ -1,4 +1,5 @@
 import { dateBound } from "./reports.service.js"
+import { currencyOf } from "../pos/posResponses.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { visibilityFromOrderChannel, publicVisibility } from "../../db/channelVisibility.js"
@@ -463,7 +464,7 @@ export async function addOrderPayment(actor, id, fields) {
     method: fields.method,
     amount: fields.amount,
     tax_amount: 0,
-    currency: "PKR",
+    currency: await currencyOf(order.store_id),
     status: "success",
     paid_at: new Date(),
   })

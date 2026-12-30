@@ -12,6 +12,7 @@ import { insertCashMovement, removeCashMovement, resolveTill } from "../pos/cash
 import { Refs } from "../pos/posResponses.js"
 import { nextCustomerPaymentNumber } from "../../shared/utils/counter.util.js"
 import { writeAudit } from "../../shared/utils/audit.util.js"
+import { moneyText } from "../stores/currency.service.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 
 const isNumber = (ref) => /^[0-9]+$/.test(String(ref))
@@ -144,7 +145,7 @@ export async function createPayment(store, actor, input) {
     }
     return entry.update(patch, { transaction })
   })
-  await audit(actor, row, "create", `udhaar payment #${row.payment_number} Rs ${Number(row.amount)} (${row.method}) added`)
+  await audit(actor, row, "create", `udhaar payment #${row.payment_number} ${(await moneyText(row.store_id))(row.amount)} (${row.method}) added`)
   // Read back as saved, so the same payment sent again gives the very same reply.
   return paymentView({ store_id: store.id }, row.id)
 }
@@ -181,6 +182,6 @@ export async function cancelPayment(actor, ref, reason = null) {
     await row.update({ cancelled_at: new Date(), cancelled_by: actor.id }, { transaction })
     return true
   })
-  if (done) await audit(actor, found, "delete", `udhaar payment #${found.payment_number} Rs ${Number(found.amount)} cancelled`)
+  if (done) await audit(actor, found, "delete", `udhaar payment #${found.payment_number} ${(await moneyText(found.store_id))(found.amount)} cancelled`)
   return paymentView(actor, found.id)
 }

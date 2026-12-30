@@ -16,6 +16,7 @@ import { RegisterSession } from "../pos/registerSession.model.js"
 import { Location } from "../locations/location.model.js"
 import { User } from "../auth/user.model.js"
 import { getStoreForManager } from "../stores/store.service.js"
+import { moneyText } from "../stores/currency.service.js"
 import { expiryStatus } from "../catalog/product.service.js"
 import { loadLocation } from "../catalog/productStock.service.js"
 import { money } from "../commerce/pricing.service.js"
@@ -1085,14 +1086,15 @@ function windowStatus(isActive, start, end, now = new Date()) {
   return "running"
 }
 
-const amountText = (type, value) =>
-  type == null || value == null ? null : type === "percentage" ? `${Number(value)}%` : `Rs ${Number(value)}`
+const amountText = (type, value, asMoney) =>
+  type == null || value == null ? null : type === "percentage" ? `${Number(value)}%` : asMoney(value)
 
 /**
  * Every discount entered in the system — offers, product discounts, category discounts and
  * coupons, running or not — with what each gave on the sales in the range.
  */
 async function discountCatalog(actor, completed) {
+  const asMoney = await moneyText(actor.store_id)
   const storeId = actor.store_id
   const [offers, products, categories, coupons] = await Promise.all([
     Offer.findAll({ where: { store_id: storeId }, include: [{ model: OfferTarget }], order: [["offer_number", "ASC"]] }),
@@ -1157,7 +1159,7 @@ async function discountCatalog(actor, completed) {
         id: offer.offer_number,
         name: offer.name,
         type: offer.type,
-        amount: offer.type === "bogo" ? `Buy ${offer.buy_qty} get ${offer.get_qty}` : amountText(offer.discount_type, offer.discount_value) || "Sale prices",
+        amount: offer.type === "bogo" ? `Buy ${offer.buy_qty} get ${offer.get_qty}` : amountText(offer.discount_type, offer.discount_value, asMoney) || "Sale prices",
         applies_to: [products ? `${products} product${products === 1 ? "" : "s"}` : null, cats ? `${cats} categor${cats === 1 ? "y" : "ies"}` : null].filter(Boolean).join(", ") || "—",
         start_at: offer.start_at,
         end_at: offer.end_at,
@@ -1172,7 +1174,7 @@ async function discountCatalog(actor, completed) {
       id: product.product_number,
       name: product.discount_name || "Product discount",
       type: "product_discount",
-      amount: amountText(product.discount_type, product.discount_value),
+      amount: amountText(product.discount_type, product.discount_value, asMoney),
       applies_to: product.title,
       start_at: null,
       end_at: null,
@@ -1184,7 +1186,7 @@ async function discountCatalog(actor, completed) {
       id: category.category_number,
       name: category.discount_name || "Category discount",
       type: "category_discount",
-      amount: amountText(category.discount_type, category.discount_value),
+      amount: amountText(category.discount_type, category.discount_value, asMoney),
       applies_to: category.name,
       start_at: null,
       end_at: null,
@@ -1196,7 +1198,7 @@ async function discountCatalog(actor, completed) {
       id: coupon.code,
       name: coupon.code,
       type: "coupon",
-      amount: amountText(coupon.type, coupon.value),
+      amount: amountText(coupon.type, coupon.value, asMoney),
       applies_to: "Whole order",
       start_at: coupon.start_date,
       end_at: coupon.end_date,

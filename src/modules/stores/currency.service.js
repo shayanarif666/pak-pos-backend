@@ -19,6 +19,12 @@ export async function getCurrency(storeId) {
   return publicCurrency(row || CURRENCY_DEFAULTS)
 }
 
+/** How the store writes an amount in a text ("Rs 140", "140 kr"): moneyText(storeId) → (amount) => text. */
+export async function moneyText(storeId) {
+  const { symbol, symbol_position } = (await Currency.findOne({ where: { store_id: storeId } })) || CURRENCY_DEFAULTS
+  return (amount) => (symbol_position === "after" ? `${Number(amount)} ${symbol}` : `${symbol} ${Number(amount)}`)
+}
+
 /** Creates the store's PKR currency row (store registration). */
 export async function createDefaultCurrency(store, { transaction } = {}) {
   return Currency.create(

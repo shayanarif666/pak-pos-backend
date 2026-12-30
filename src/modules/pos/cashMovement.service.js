@@ -16,6 +16,7 @@ import { applySessionCash, findSaleSession } from "./registerSession.service.js"
 import { Refs } from "./posResponses.js"
 import { nextCashMovementNumber } from "../../shared/utils/counter.util.js"
 import { writeAudit } from "../../shared/utils/audit.util.js"
+import { moneyText } from "../stores/currency.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 
@@ -173,7 +174,7 @@ function audit(actor, row, action, note) {
   })
 }
 
-const label = (row) => `${row.type === "pay_in" ? "pay in" : "pay out"} #${row.movement_number} Rs ${Number(row.amount)}`
+const label = async (row) => `${row.type === "pay_in" ? "pay in" : "pay out"} #${row.movement_number} ${(await moneyText(row.store_id))(row.amount)}`
 
 /**
  * Where money changed hands: { staffId, device, batch, location, occurredAt } of the numbers / UUIDs
@@ -256,7 +257,7 @@ export async function createCashMovement(store, actor, input) {
     return (await insertCashMovement(store, till, fields, transaction)).id
   })
   const row = await CashMovement.findByPk(id)
-  await audit(actor, row, "create", `${label(row)} added`)
+  await audit(actor, row, "create", `${await label(row)} added`)
   return { view: await viewOf(id), idempotent: false }
 }
 
@@ -292,7 +293,7 @@ export async function updateCashMovement(actor, ref, input) {
     await applySessionCash(row.batch_id, { type: row.type, amount: row.amount }, { transaction })
   })
   const row = await CashMovement.findByPk(found.id)
-  await audit(actor, row, "update", `${label(row)} edited`)
+  await audit(actor, row, "update", `${await label(row)} edited`)
   return viewOf(found.id)
 }
 
@@ -304,6 +305,6 @@ export async function deleteCashMovement(actor, ref) {
     const row = await CashMovement.findByPk(found.id, { transaction, lock: transaction.LOCK.UPDATE })
     await removeCashMovement(row, transaction)
   })
-  await audit(actor, found, "delete", `${label(found)} deleted`)
+  await audit(actor, found, "delete", `${await label(found)} deleted`)
   return { ...(await viewOf(found.id)), deleted_at: new Date() }
 }
