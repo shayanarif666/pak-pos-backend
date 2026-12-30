@@ -1225,7 +1225,13 @@ export async function weightList(req) {
     }
   }
   flat.sort((a, b) => a.product.title.localeCompare(b.product.title) || (a.row.variant_number ?? 0) - (b.row.variant_number ?? 0))
-  const { items, total } = slicePage(flat, pageInfo)
+  // q: a text in the name (with the variant: "Almonds - Raw"), SKU, barcode or category.
+  const text = (queryRef(req.query, "q") || "").toLowerCase()
+  const found = text
+    ? flat.filter(({ product, row, variant, categoryRef }) =>
+        [variant ? `${product.title} - ${row.name}` : product.title, product.sku, product.barcode, row.sku, row.barcode, categoryRef?.name].some((value) => String(value || "").toLowerCase().includes(text)))
+    : flat
+  const { items, total } = slicePage(found, pageInfo)
   const rows = items.map(({ product, row, variant, category, categoryRef }) => {
     const stock = Number(Number(row.total_qty || 0).toFixed(3))
     const pack = Boolean(row.is_pack_product) && Number(row.pack_size) >= 1
