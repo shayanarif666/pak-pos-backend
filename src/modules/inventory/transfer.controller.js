@@ -22,6 +22,7 @@ const transferService = {
   updateTransfer: retried(service.updateTransfer),
   receiveTransfer: retried(service.receiveTransfer),
   cancelTransfer: retried(service.cancelTransfer),
+  reopenTransfer: retried(service.reopenTransfer),
   deleteTransfer: retried(service.deleteTransfer),
 }
 
@@ -135,12 +136,19 @@ export const patchBulkQty = bulkTransferUpdate("Stock Transfer Qty Updated", (re
   return transferService.updateTransfer(req.storeId, uuid, { products: fields.products, qty: fields.qty })
 })
 
-/** PATCH /stock-transfers/bulk/status — { id, status: completed | cancelled, to_location_id? }. */
+/**
+ * PATCH /stock-transfers/bulk/status — { id, status: completed | cancelled | on_the_way, to_location_id?, reopen? }.
+ * on_the_way undoes a completed or cancelled transfer. reopen: true lets completed / cancelled do so too (a
+ * completed one is cancelled after all…); without it they only act on what is still on the way, so a till
+ * that syncs late never undoes what was received.
+ */
 export const patchBulkStatus = bulkTransferUpdate("Stock Transfer Status Updated", (req, uuid, fields, actor) => {
   const scope = parseReceive(fields)
+  const undo = fields.status === "on_the_way" || ((fields.reopen === true || fields.reopen === "true") && ["completed", "cancelled"].includes(fields.status))
+  if (undo) return transferService.reopenTransfer(req.storeId, uuid, fields.status, scope, actor)
   if (fields.status === "completed") return transferService.receiveTransfer(req.storeId, uuid, actor, scope)
   if (fields.status === "cancelled") return transferService.cancelTransfer(req.storeId, uuid, scope, actor)
-  throw new AppError("status must be completed or cancelled", 400)
+  throw new AppError("status must be on_the_way, completed or cancelled", 400)
 })
 
 /** PATCH /stock-transfers/bulk/receive — { id, to_location_id?, products: [{ product_id, received_qty }], note? }. */

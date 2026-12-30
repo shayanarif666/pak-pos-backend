@@ -1,8 +1,9 @@
 import { Op } from "sequelize"
-import { sequelize } from "../../db/sequelize.js"
+import { sequelize, wholeTransaction } from "../../db/sequelize.js"
 import { StockTransfer } from "./stockTransfer.model.js"
 import { StockTransferItem } from "./stockTransferItem.model.js"
 import { ProductStock } from "../catalog/productStock.model.js"
+import { StockLot } from "../catalog/stockLot.model.js"
 import { getProduct, getProductByNumber } from "../catalog/product.service.js"
 import { applyStockDelta, loadLocation } from "../catalog/productStock.service.js"
 import { getStoreForManager } from "../stores/store.service.js"
@@ -11,7 +12,7 @@ import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { Product } from "../catalog/product.model.js"
-import { packSizeOf, splitStock } from "../../shared/utils/packSplit.util.js"
+import { moveSplit, packSizeOf, splitStock } from "../../shared/utils/packSplit.util.js"
 import { nextStockTransferNumber } from "../../shared/utils/counter.util.js"
 
 /*
@@ -32,6 +33,20 @@ const num = (value) => (value == null ? null : Number(value))
 
 /** The lots of a line as an array. */
 const lineLots = (item) => (Array.isArray(item.lots) ? item.lots : typeof item.lots === "string" ? JSON.parse(item.lots || "[]") : [])
+
+/** What the transfer's note says about a line that arrived short (null = it arrived in full). */
+function shortNote(itemNumber, qty, received, lossNote) {
+  const short = Number((qty - received).toFixed(4))
+  return short > 0 ? `Line ${itemNumber}: received ${received} of ${qty} (${short} short${lossNote ? `: ${lossNote}` : ""})` : null
+}
+
+/** How much of what arrived is loose units (null = not a pack product, or not known). */
+function arrivedLoose(product, qty, received, sentLoose) {
+  const size = packSizeOf(product)
+  if (!size || sentLoose == null) return null
+  const packs = Math.min(Math.round((qty - sentLoose) / size), Math.floor(received / size))
+  return Number((received - packs * size).toFixed(4))
+}
 
 /** The lots a line left from, the first one carrying how much of the line was loose (null = not a pack product). */
 function sentLots(out) {
@@ -426,7 +441,7 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
       const short = Number((qty - received).toFixed(4))
       // Why it fell short: the line's own note, or the one for a transfer with a single product.
       const lossNote = short > 0 ? (entry ? entry.loss_reason_note : loss_reason_note) || null : null
-      const lineNote = short > 0 ? `Line ${line.item_number}: received ${received} of ${qty} (${short} short${lossNote ? `: ${lossNote}` : ""})` : null
+      const lineNote = shortNote(line.item_number, qty, received, lossNote)
       if (lineNote) shortNotes.push(lineNote)
       const movementNote = [row.note, note, lineNote].filter(Boolean).join(" — ") || null
       // It leaves the source from the lots that expire first (FEFO)…
@@ -449,13 +464,7 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
       // …and arrives as lots with the same expiry dates (a shortfall comes off the last lots).
       const left = out
       // It arrives as it left: as many sealed packs as were sent (and fit in what arrived), the rest loose.
-      const size = packSizeOf(await Product.findByPk(line.product_id, { transaction }))
-      const sentLoose = left[0]?.loose_units
-      let looseToArrive = null
-      if (size && sentLoose != null) {
-        const packs = Math.min(Math.round((qty - sentLoose) / size), Math.floor(received / size))
-        looseToArrive = Number((received - packs * size).toFixed(4))
-      }
+      const looseToArrive = arrivedLoose(await Product.findByPk(line.product_id, { transaction }), qty, received, left[0]?.loose_units)
       let toArrive = received
       const parts = []
       for (const lot of left) {
@@ -516,6 +525,118 @@ export async function cancelTransfer(storeId, id, { to_location_id, products } =
     await refreshStatus(row, transaction)
   })
   return getTransferView(storeId, id)
+}
+
+/** A received line is on the way again: what arrived leaves the destination, out of the lots it came in as. */
+async function takeBack(ctx, line, transaction) {
+  const received = Number(line.received_qty ?? line.qty)
+  const to = await loadLocation(ctx.storeId, line.to_location_id)
+  const product = await Product.findByPk(line.product_id, { transaction, paranoid: false })
+  const stock = await ProductStock.findOne({ where: { location_id: to.id, product_id: line.product_id }, transaction, lock: transaction.LOCK.UPDATE })
+  const have = Number(stock?.qty || 0)
+  if (received > have) {
+    throw new ConflictError(`${product?.title || "A product"}: ${received} arrived at ${to.name} but only ${have} is left there, so it cannot be taken back`)
+  }
+  // The lots it arrived in (same expiry date and supplier), the newest first; the rest wherever there is some.
+  const parts = []
+  let left = received
+  const taken = new Map()
+  let toMatch = received
+  for (const sent of lineLots(line)) {
+    let part = Math.min(Number(sent.qty), toMatch)
+    toMatch = Number((toMatch - part).toFixed(4))
+    if (part <= 0) continue
+    const lots = await StockLot.findAll({
+      where: { location_id: to.id, product_id: line.product_id, deleted_at: null, expiry_date: sent.expiry_date || null, supplier_id: sent.supplier_id || null, qty: { [Op.gt]: 0 } },
+      order: [["received_at", "DESC"]],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    })
+    for (const lot of lots) {
+      const qty = Number(Math.min(part, Number(lot.qty) - (taken.get(lot.id) || 0)).toFixed(4))
+      if (qty <= 0) continue
+      taken.set(lot.id, (taken.get(lot.id) || 0) + qty)
+      parts.push({ lot_id: lot.id, qty })
+      part = Number((part - qty).toFixed(4))
+      left = Number((left - qty).toFixed(4))
+      if (part <= 0) break
+    }
+  }
+  if (left > 0) parts.push({ qty: left })
+  // It leaves as it arrived: its packs as packs, its loose units as loose units (set with the last lot).
+  const loose = arrivedLoose(product, Number(line.qty), received, lineLots(line)[0]?.loose_units)
+  const after = loose == null ? null : moveSplit(product, { qty: have, looseQty: stock?.loose_qty, delta: -received, looseDelta: -loose }).loose_qty
+  for (const part of parts) {
+    await applyStockDelta(
+      {
+        storeId: ctx.storeId,
+        storeIdInt: ctx.store.store_id_int,
+        location: to,
+        productId: line.product_id,
+        delta: -part.qty,
+        ...(part.lot_id ? { lot_id: part.lot_id } : {}),
+        ...(after != null && part === parts[parts.length - 1] ? { loose_target: after } : {}),
+        movement_type: "transfer_out",
+        reason: "transfer",
+        reason_note: `Transfer ${ctx.row.transfer_number}: receiving undone, stock taken back`,
+        staff_id: ctx.actor?.id || null,
+      },
+      { transaction }
+    )
+  }
+  // The transfer's note no longer says that it arrived short.
+  const said = shortNote(line.item_number, Number(line.qty), received, line.loss_reason_note)
+  if (said && ctx.row.note) {
+    const note = ctx.row.note === said ? null : ctx.row.note.replace(` — ${said}`, "").replace(`${said} — `, "")
+    await ctx.row.update({ note }, { transaction })
+  }
+  await line.update(
+    { status: "on_the_way", received_qty: null, loss_reason_note: null, received_at: null, received_by: null, stock_out_at: line.stock_out_at || new Date() },
+    { transaction }
+  )
+}
+
+/**
+ * The status of a transfer that is already completed or cancelled, changed after all (someone pressed the
+ * wrong one): what was done is undone first, and all of it is saved or none.
+ *   completed -> on_the_way   what arrived leaves the destination again
+ *   completed -> cancelled    …and goes back to the source
+ *   cancelled -> on_the_way   the same products leave the source again (store admin)
+ *   cancelled -> completed    …and arrive in full
+ * A manager changes only what came to their own location.
+ */
+export async function reopenTransfer(storeId, id, status, scope, actor) {
+  return wholeTransaction(async (transaction) => {
+    // Two requests at once: the second one waits, and then sees what the first one did.
+    await StockTransfer.findOne({ where: { id, store_id: storeId }, transaction, lock: transaction.LOCK.UPDATE })
+    const row = await getTransfer(storeId, id, transaction)
+    const isAdmin = actor.role === "store_admin"
+    const toId = isAdmin ? (scope.to_location_id ? (await loadLocation(storeId, scope.to_location_id)).id : null) : actor.location_id
+    const lines = (row.items || []).filter((item) => isAdmin && !toId ? true : item.to_location_id === toId)
+    if (!lines.length) throw new ForbiddenError("You can only receive or change the stock coming to your own location")
+    const now = groupStatus(lines)
+    if (now === status) throw new ConflictError(`Transfer ${row.transfer_number} is already ${status.replaceAll("_", " ")}`)
+
+    const ctx = await sourceContext(storeId, row, actor)
+    if (now === "completed") {
+      for (const line of lines) if (line.status === "completed") await takeBack(ctx, line, transaction)
+    } else if (now === "cancelled") {
+      if (!isAdmin) throw new ForbiddenError("Only the store admin can send a cancelled transfer again")
+      for (const line of lines) {
+        const have = await available(ctx.from.id, line.product_id, transaction)
+        if (Number(line.qty) > have) {
+          const product = await Product.findByPk(line.product_id, { transaction, paranoid: false })
+          throw new ConflictError(`Only ${have} of ${product?.title || "a product"} available at ${ctx.from.name} (${Number(line.qty)} sent)`)
+        }
+        await takeFromSource(ctx, line, transaction)
+        await line.update({ status: "on_the_way" }, { transaction })
+      }
+    }
+    await refreshStatus(row, transaction)
+    if (status === "completed") return receiveTransfer(storeId, id, actor, scope)
+    if (status === "cancelled") return cancelTransfer(storeId, id, scope, actor)
+    return getTransferView(storeId, id)
+  })
 }
 
 /**
