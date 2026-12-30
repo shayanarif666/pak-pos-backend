@@ -13,10 +13,10 @@ import { toItemQty } from "./stockUnit.util.js"
 
 const round4 = (value) => Math.round((Number(value) + Number.EPSILON) * 10000) / 10000 || 0
 
-/** The pack size of a pack product (2 or more), else null. */
+/** The pack size of a pack product (1 or more: a 1 kg pack of a kg product is 1), else null. */
 export function packSizeOf(product) {
   const size = Number(product?.pack_size)
-  return product?.is_pack_product && size >= 2 ? size : null
+  return product?.is_pack_product && size >= 1 ? size : null
 }
 
 /** What does not fill a whole pack (keeps the sign). */

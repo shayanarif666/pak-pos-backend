@@ -29,7 +29,7 @@ export function categoryOf(view, refs) {
 
 /** What one sellable thing (a product without variants, or one variant) is charged, per unit and per pack. */
 export function figures(row, { discountRule, category, isWeightBased }) {
-  const pack = Boolean(row.is_pack_product) && Number(row.pack_size) >= 2
+  const pack = Boolean(row.is_pack_product) && Number(row.pack_size) >= 1
   const sellLoose = pack ? Boolean(row.sell_loose) : true
   const catalogCategory = category
     ? { discount_type: category.discount?.type, discount_value: category.discount?.value, tax_type: category.tax?.type, tax_value: category.tax?.value }

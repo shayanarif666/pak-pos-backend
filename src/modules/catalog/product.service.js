@@ -283,8 +283,8 @@ function assertPackRules(fields, current = {}) {
   const pack_selling_price =
     fields.pack_selling_price !== undefined ? fields.pack_selling_price : current.pack_selling_price
 
-  if (is_pack && (!pack_size || pack_size < 2)) {
-    throw new AppError("pack_size must be >= 2 for pack products", 400)
+  if (is_pack && (!pack_size || pack_size < 1)) {
+    throw new AppError("pack_size must be 1 or more for pack products", 400)
   }
   if (is_pack && !(pack_cost_price > 0)) {
     throw new AppError("pack_cost_price is required for pack products", 400)
@@ -316,7 +316,7 @@ function productTotals(p) {
   const unit = p.selling_price == null ? null : total(Number(p.selling_price), 1, p.is_weight_based ? "weight" : "loose")
   const packSize = Number(p.pack_size)
   const pack =
-    p.is_pack_product && p.pack_selling_price != null && packSize >= 2
+    p.is_pack_product && p.pack_selling_price != null && packSize >= 1
       ? total(Number(p.pack_selling_price), packSize, "pack")
       : null
   return { total_price_each_unit: unit, total_pack_price: pack }

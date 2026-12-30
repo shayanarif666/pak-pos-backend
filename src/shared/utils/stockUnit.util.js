@@ -25,7 +25,7 @@ export function parseCount(entry, key, label, { integer = false, signed = false 
 export function toItemQty(product, qty, stockUnit) {
   if (stockUnit !== "pack") return qty
   const packSize = Number(product?.pack_size)
-  if (!product?.is_pack_product || !(packSize >= 2)) {
+  if (!product?.is_pack_product || !(packSize >= 1)) {
     throw new AppError(`${product?.title || "This product"} is not a pack product: send stock_unit unit`, 400)
   }
   return Number(qty) * packSize

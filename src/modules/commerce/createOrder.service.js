@@ -242,7 +242,7 @@ function packSaleSize(product, saleUnit) {
   if (saleUnit !== "pack") return null
   const size = Number(product?.pack_size)
   // Not a pack product: the line is sold by the unit instead (the sale is not refused).
-  if (!product?.is_pack_product || !(size >= 2)) return null
+  if (!product?.is_pack_product || !(size >= 1)) return null
   return size
 }
 

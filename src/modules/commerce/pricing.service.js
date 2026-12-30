@@ -180,7 +180,7 @@ export function priceCatalogLine({
   saleUnit = "unit",
 }) {
   const packSize = Number(product.pack_size)
-  const byPack = saleUnit === "pack" && Boolean(product.is_pack_product) && packSize >= 2
+  const byPack = saleUnit === "pack" && Boolean(product.is_pack_product) && packSize >= 1
   const sale = { byPack, packSize: byPack ? packSize : 1 }
   const qty =
     product.is_weight_based && weight != null && !byPack ? Number(weight) : Number(quantity)

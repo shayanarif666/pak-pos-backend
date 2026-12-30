@@ -1228,7 +1228,7 @@ export async function weightList(req) {
   const { items, total } = slicePage(flat, pageInfo)
   const rows = items.map(({ product, row, variant, category, categoryRef }) => {
     const stock = Number(Number(row.total_qty || 0).toFixed(3))
-    const pack = Boolean(row.is_pack_product) && Number(row.pack_size) >= 2
+    const pack = Boolean(row.is_pack_product) && Number(row.pack_size) >= 1
     const unit = figures(row, {
       discountRule: (() => {
         const found = variant ? effectiveDiscount(row, product) : ownDiscountOf(product)

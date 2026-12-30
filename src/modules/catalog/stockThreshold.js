@@ -8,7 +8,7 @@
 
 export function thresholdUnit(row) {
   const size = Number(row?.pack_size)
-  if (!(row?.is_pack_product && size >= 2)) return "unit"
+  if (!(row?.is_pack_product && size >= 1)) return "unit"
   if (row.sell_loose === false) return "pack"
   return row.low_stock_unit === "pack" ? "pack" : "unit"
 }

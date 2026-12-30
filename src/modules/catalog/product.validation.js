@@ -367,9 +367,9 @@ function parseVariants(body, { patch = false } = {}) {
     }
     // A pack variant: its own pack size / pack cost / pack price (unit prices = pack ÷ size).
     const isPack = optionalBool(row, "is_pack_product") ?? (row.pack_size != null && row.pack_size !== "" ? true : undefined)
-    const packSize = optionalInt(row, "pack_size", { min: 2 })
+    const packSize = optionalInt(row, "pack_size", { min: 1 })
     if (isPack && !existing) {
-      if (!packSize) throw new AppError(`${label}.pack_size must be 2 or more for a pack variant`, 400)
+      if (!packSize) throw new AppError(`${label}.pack_size must be 1 or more for a pack variant`, 400)
       if (!(optionalNumber(row, "pack_cost_price") > 0)) throw new AppError(`${label}.pack_cost is required for a pack variant`, 400)
       if (!(optionalNumber(row, "pack_selling_price") > 0)) throw new AppError(`${label}.pack_price is required for a pack variant`, 400)
     }
@@ -478,7 +478,7 @@ export function parseCreateProduct(rawBody) {
     discount_applies_to: parseAppliesTo(body) ?? "all",
     taxes: parseTaxes(body) ?? [],
     is_pack_product: isPack,
-    pack_size: optionalInt(body, "pack_size", { min: 2 }) ?? null,
+    pack_size: optionalInt(body, "pack_size", { min: 1 }) ?? null,
     // Whole-pack cost/price — independent of cost_price/selling_price × pack_size, since bulk
     // purchase/sale economics differ from per-unit. Required when is_pack_product (enforced in
     // assertPackRules, same as pack_size).
@@ -561,7 +561,7 @@ export function parsePatchProduct(rawBody) {
     fields.is_pack_product = optionalBool(body, "is_pack_product")
   }
   if (body.pack_size !== undefined) {
-    fields.pack_size = optionalInt(body, "pack_size", { min: 2 })
+    fields.pack_size = optionalInt(body, "pack_size", { min: 1 })
   }
   if (body.pack_cost_price !== undefined) {
     fields.pack_cost_price = optionalNumber(body, "pack_cost_price")

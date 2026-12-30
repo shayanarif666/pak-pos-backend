@@ -210,7 +210,7 @@ export async function listStockRows(scope, query = {}) {
       stock: {
         location: { id: location?.location_id_int ?? stock.location_id_int, name: location?.name || null },
         qty,
-        pack_size: product.is_pack_product && Number(product.pack_size) >= 2 ? Number(product.pack_size) : null,
+        pack_size: product.is_pack_product && Number(product.pack_size) >= 1 ? Number(product.pack_size) : null,
         ...packCountsOf(stock, product),
         // In packs for a pack-only product, else in units (piece / gram / kg): see low_stock_unit.
         low_stock_threshold: threshold == null ? null : round4(threshold),
