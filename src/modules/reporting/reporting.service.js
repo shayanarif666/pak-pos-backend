@@ -5,7 +5,6 @@ import { Product } from "../catalog/product.model.js"
 import { ProductStock } from "../catalog/productStock.model.js"
 import { StockMovement } from "../inventory/stockMovement.model.js"
 import { Supplier } from "../inventory/supplier.model.js"
-import { SupplierLedger } from "../inventory/supplierLedger.model.js"
 import { Customer } from "../customers/customer.model.js"
 import { StaffSession } from "../pos/staffSession.model.js"
 import { Location } from "../locations/location.model.js"
@@ -58,7 +57,7 @@ export const CARDS = [
   { id: "refunds", label: "Refunded Orders", level: "basic", hidden: true, about: "Complete and partial refunds with amounts and reasons." },
   { id: "cancelled", label: "Cancelled Orders", level: "basic", hidden: true, about: "Voided and cancelled sales and the sales lost." },
   // Standard
-  { id: "locations", label: "By Location", level: "standard", about: "How much each location sold, its taxes, refunds and share.", allOnly: true },
+  { id: "locations", label: "By Location", level: "advanced", about: "How much each location sold, its taxes, refunds and share.", adminOnly: true },
   { id: "inventory", label: "Inventory", level: "standard", about: "Stock on hand with what came in and went out in the range." },
   { id: "movements", label: "Stock Movements", level: "standard", about: "Every stock in / out with its location, reason and who did it." },
   { id: "transfers", label: "Stock Transfers", level: "standard", about: "Stock sent between locations: what left, what arrived and what is on the way." },
@@ -73,8 +72,8 @@ export const CARDS = [
   { id: "dead_stock", label: "Dead Stock", level: "advanced", about: "Products in stock that did not sell in these dates, with when they last sold." },
   { id: "forecast", label: "Stock Forecast", level: "advanced", about: "Days until each product runs out, from its average daily sales." },
   { id: "peak_hours", label: "Peak Hours", level: "advanced", about: "Orders and sales by hour and weekday, for staffing." },
-  { id: "customers", label: "Customers", level: "advanced", about: "Top customers, repeat buyers and udhaar still owed." },
-  { id: "suppliers", label: "Suppliers", level: "advanced", about: "Purchases and returns per supplier and the ledger balance." },
+  { id: "customers", label: "Customers", level: "basic", about: "Top customers, repeat buyers and udhaar still owed." },
+  { id: "suppliers", label: "Suppliers", level: "basic", about: "Stock received from and returned to each supplier, with its value at the products' cost price." },
   { id: "variance", label: "Variance & Losses", level: "advanced", about: "Batches with a cash shortage or excess, and damage / theft / expiry / waste." },
 ]
 const CARD = new Map(CARDS.map((card) => [card.id, card]))
@@ -163,22 +162,23 @@ const COMPARE_KEYS = [
   ["gross_profit", "Gross profit"],
 ]
 
-async function salesTotals(actor, query) {
-  const orders = await parts.loadOrders(actor, query)
+async function salesTotals(actor, query, locationIds) {
+  let orders = await parts.loadOrders(actor, query)
+  if (locationIds) orders = orders.filter((order) => locationIds.has(order.location_id))
   const extras = parts.liveOrders(orders)
   return parts.salesSummary(extras.completed, extras, query).totals
 }
 
 /** These dates vs the same number of days right before them. */
-async function comparisonSection(actor, query, range) {
+async function comparisonSection(actor, query, range, locationIds) {
   const prevTo = new Date(`${range.from}T00:00:00Z`)
   prevTo.setUTCDate(prevTo.getUTCDate() - 1)
   const prevFrom = new Date(prevTo)
   prevFrom.setUTCDate(prevFrom.getUTCDate() - (range.days - 1))
   const previous = { from: ymd(prevFrom), to: ymd(prevTo) }
   const [now, before] = await Promise.all([
-    salesTotals(actor, query),
-    salesTotals(actor, { ...query, from: previous.from, to: previous.to }),
+    salesTotals(actor, query, locationIds),
+    salesTotals(actor, { ...query, from: previous.from, to: previous.to }, locationIds),
   ])
   const rows = COMPARE_KEYS.map(([key, metric]) => {
     const current = Number(now[key] || 0)
@@ -196,12 +196,12 @@ async function comparisonSection(actor, query, range) {
 
 /** Sellable products (no variant parents) with their stock rows in the scope. */
 async function stockRows(actor, location) {
-  const where = { store_id: actor.store_id }
+  const where = { store_id: actor.store_id, deleted_at: null }
   if (location) where.location_id = location.id
   return ProductStock.findAll({
     where,
     include: [
-      { model: Product, attributes: ["id", "title", "sku", "barcode", "unit", "has_variants", "variant_name", "is_active", "parent_product_id", "category_id"], where: { has_variants: false } },
+      { model: Product, attributes: ["id", "title", "sku", "barcode", "unit", "has_variants", "variant_name", "is_active", "parent_product_id", "category_id", "cost_price"], where: { has_variants: false, deleted_at: null } },
       { model: Location, attributes: ["id", "name"] },
     ],
   })
@@ -256,6 +256,7 @@ async function deadStockSection(actor, location, completed, range, f = {}) {
         location: row.Location?.name || "—",
         unit: row.Product?.unit || null,
         stock: Number(row.qty),
+        stock_value: money(Number(row.qty) * Number(row.Product?.cost_price || 0)),
         last_sold_at: last,
         days_since_sale: last ? Math.floor((end - new Date(last)) / 86400000) : null,
       }
@@ -263,7 +264,7 @@ async function deadStockSection(actor, location, completed, range, f = {}) {
     // min_days: not sold for at least that long (a product never sold always counts).
     .filter((row) => f.min_days == null || row.days_since_sale == null || row.days_since_sale >= f.min_days)
     .sort((a, b) => (b.days_since_sale ?? 1e9) - (a.days_since_sale ?? 1e9))
-  return { summary: { products: rows.length, units_in_stock: sum(rows, "stock"), never_sold: rows.filter((row) => !row.last_sold_at).length }, tables: { rows } }
+  return { summary: { products: rows.length, units_in_stock: sum(rows, "stock"), stock_value: sum(rows, "stock_value"), never_sold: rows.filter((row) => !row.last_sold_at).length }, tables: { rows } }
 }
 
 /** Days left of stock at the range's average daily sale. */
@@ -281,7 +282,7 @@ async function forecastSection(actor, location, completed, range, f = {}) {
       const daily = money(units / range.days)
       const days_left = daily > 0 ? Math.floor(row.stock / daily) : null
       const status = row.stock <= 0 ? "out" : days_left == null ? "no_sales" : days_left <= 7 ? "critical" : days_left <= 14 ? "low" : "ok"
-      return { ...row, units_sold: units, avg_daily_sales: daily, days_left, status }
+      return { ...row, units_sold: units, avg_units_per_day: daily, days_left, status }
     })
     .filter((row) => !f.status || row.status === f.status)
     .sort((a, b) => (a.days_left ?? 1e9) - (b.days_left ?? 1e9))
@@ -340,7 +341,7 @@ async function customersSection(actor, location, completed, f = {}) {
     row.refunds = money(row.refunds + figures.refunded)
     if (!row.last_order_at || new Date(order.placed_at) > new Date(row.last_order_at)) row.last_order_at = order.placed_at
   }
-  const debtWhere = { store_id: actor.store_id, remaining_debt: { [Op.gt]: 0 } }
+  const debtWhere = { store_id: actor.store_id, deleted_at: null, remaining_debt: { [Op.gt]: 0 } }
   if (location) debtWhere.location_id = location.id
   const [buyers, debtors] = await Promise.all([
     groups.size ? Customer.findAll({ where: { id: { [Op.in]: [...groups.keys()] } }, attributes: ["id", "customer_number", "name", "phone", "remaining_debt"] }) : [],
@@ -378,72 +379,73 @@ async function customersSection(actor, location, completed, f = {}) {
   }
 }
 
-/** Purchases / returns per supplier in the range (stock movements) and the ledger. */
+/** Stock received from / returned to each supplier in the range (stock movements), valued at the products' cost price. */
 async function suppliersSection(actor, location, range, f = {}) {
-  const created = { [Op.gte]: dateBound(range.from), [Op.lte]: dateBound(range.to, true) }
-  const moveWhere = { store_id: actor.store_id, supplier_id: { [Op.ne]: null }, created_at: created }
-  const ledgerWhere = { store_id: actor.store_id }
-  if (f.supplier_id) {
-    moveWhere.supplier_id = f.supplier_id
-    ledgerWhere.supplier_id = f.supplier_id
-  }
-  if (location) {
-    moveWhere.location_id = location.id
-    ledgerWhere.location_id = location.id
-  }
-  const [moves, ledger, suppliers] = await Promise.all([
-    StockMovement.findAll({ where: moveWhere, attributes: ["supplier_id", "movement_type", "reason", "qty"] }),
-    SupplierLedger.findAll({ where: ledgerWhere, attributes: ["supplier_id", "entry_type", "amount", "created_at"] }),
-    Supplier.findAll({ where: { store_id: actor.store_id, ...(f.supplier_id ? { id: f.supplier_id } : {}) }, attributes: ["id", "supplier_number", "name", "phone"] }),
-  ])
+  const where = { store_id: actor.store_id, supplier_id: f.supplier_id || { [Op.ne]: null }, created_at: { [Op.gte]: dateBound(range.from), [Op.lte]: dateBound(range.to, true) } }
+  if (location) where.location_id = location.id
+  const moves = await StockMovement.findAll({
+    where,
+    attributes: ["supplier_id", "reason", "qty", "created_at"],
+    include: [{ model: Product, attributes: ["id", "cost_price"] }],
+  })
+  const ids = [...new Set(moves.map((move) => move.supplier_id))]
+  const suppliers = ids.length ? await Supplier.findAll({ where: { store_id: actor.store_id, id: { [Op.in]: ids } }, attributes: ["id", "supplier_number", "name", "phone"] }) : []
   const rows = new Map(
     suppliers.map((supplier) => [
       supplier.id,
-      { supplier: supplier.name, supplier_number: supplier.supplier_number, phone: supplier.phone, purchases: 0, units_received: 0, returns: 0, units_returned: 0, billed_in_range: 0, paid_in_range: 0, balance: 0 },
+      { supplier: supplier.name, supplier_number: supplier.supplier_number, phone: supplier.phone, deliveries: 0, units_received: 0, received_cost: 0, returns: 0, units_returned: 0, returned_cost: 0, last_delivery_at: null },
     ])
   )
   for (const move of moves) {
     const row = rows.get(move.supplier_id)
     if (!row) continue
     const qty = Math.abs(Number(move.qty || 0))
+    const cost = qty * Number(move.Product?.cost_price || 0)
     if (move.reason === "return_to_supplier") {
       row.returns += 1
       row.units_returned = money(row.units_returned + qty)
+      row.returned_cost = money(row.returned_cost + cost)
     } else if (Number(move.qty) > 0) {
-      row.purchases += 1
+      row.deliveries += 1
       row.units_received = money(row.units_received + qty)
+      row.received_cost = money(row.received_cost + cost)
+      if (!row.last_delivery_at || new Date(move.created_at) > new Date(row.last_delivery_at)) row.last_delivery_at = move.created_at
     }
   }
-  const from = dateBound(range.from)
-  const to = dateBound(range.to, true)
-  for (const entry of ledger) {
-    const row = rows.get(entry.supplier_id)
-    if (!row) continue
-    const amount = Number(entry.amount || 0)
-    const inRange = new Date(entry.created_at) >= from && new Date(entry.created_at) <= to
-    // Debit = a purchase the store owes; credit = a payment to the supplier.
-    if (entry.entry_type === "debit") {
-      row.balance = money(row.balance + amount)
-      if (inRange) row.billed_in_range = money(row.billed_in_range + amount)
-    } else {
-      row.balance = money(row.balance - amount)
-      if (inRange) row.paid_in_range = money(row.paid_in_range + amount)
-    }
-  }
-  const list = [...rows.values()]
-    .filter((row) => row.purchases || row.returns || row.balance || row.billed_in_range || row.paid_in_range)
-    .sort((a, b) => b.units_received - a.units_received)
+  const list = [...rows.values()].filter((row) => row.deliveries || row.returns).sort((x, y) => y.received_cost - x.received_cost)
   return {
-    summary: { suppliers: list.length, units_received: sum(list, "units_received"), units_returned: sum(list, "units_returned"), balance_owed: sum(list, "balance") },
+    summary: {
+      suppliers: list.length,
+      units_received: sum(list, "units_received"),
+      received_cost: sum(list, "received_cost"),
+      units_returned: sum(list, "units_returned"),
+      returned_cost: sum(list, "returned_cost"),
+    },
     tables: { rows: list },
   }
+}
+
+/** By Location: every location (or the ones picked), one with no sales too. */
+async function locationsSection(actor, picked, completed, sort) {
+  const places = picked.length ? picked : await Location.findAll({ where: { store_id: actor.store_id, deleted_at: null }, attributes: ["name", "location_id_int"], order: [["location_id_int", "ASC"]] })
+  const sold = parts.byLocation(completed).rows
+  const empty = { orders: 0, gross_sales: 0, discounts: 0, net_sales: 0, tax: 0, refunds: 0, total_sales: 0, percent: 0 }
+  const rows = [
+    ...sold.map(({ location, ...row }) => ({ location: location.name || "—", ...row })),
+    ...places.filter((place) => !sold.some((row) => row.location.id === place.location_id_int)).map((place) => ({ location: place.name, ...empty })),
+  ]
+  const key = { orders: "orders", refunds: "refunds" }[sort] || "total_sales"
+  rows.sort((x, y) => Number(y[key]) - Number(x[key]))
+  return { summary: { locations: rows.length, orders: rows.reduce((total, row) => total + row.orders, 0), total_sales: sum(rows, "total_sales"), refunds: sum(rows, "refunds") }, tables: { rows } }
 }
 
 const LOSS_REASONS = ["damage", "theft", "expiry", "waste"]
 
 /** Batches whose counted cash differs from expected, and stock lost. */
-async function varianceSection(actor, scopedQuery, scope, location, range, f = {}) {
-  const batches = (await parts.zReports(actor, scopedQuery, scope, { cashierId: f.staff_id })).rows.filter((row) => row.status === "CLOSED" && Number(row.variance) !== 0)
+async function varianceSection(actor, scopedQuery, scope, location, range, f = {}, locationNumbers = null) {
+  const batches = (await parts.zReports(actor, scopedQuery, scope, { cashierId: f.staff_id })).rows.filter(
+    (row) => row.status === "CLOSED" && Number(row.variance) !== 0 && (!locationNumbers || locationNumbers.has(row.location_number))
+  )
   const where = { store_id: actor.store_id, reason: f.reason || { [Op.in]: LOSS_REASONS }, created_at: { [Op.gte]: dateBound(range.from), [Op.lte]: dateBound(range.to, true) } }
   if (location) where.location_id = location.id
   if (f.staff_id) where.staff_id = f.staff_id
@@ -481,7 +483,7 @@ async function varianceSection(actor, scopedQuery, scope, location, range, f = {
       loss_value_by_reason: byReason,
     },
     tables: {
-      batches: batches.map((row) => ({ batch: row.session_id, opened_at: row.date_time, closed_at: row.closed_at, cashier: row.cashier, expected_cash: row.expected_cash, counted_cash: row.counted_cash, variance: row.variance })),
+      batches: batches.map((row) => ({ batch: row.batch_number, location: row.location, opened_at: row.date_time, closed_at: row.closed_at, cashier: row.cashier, expected_cash: row.expected_cash, counted_cash: row.counted_cash, variance: row.variance })),
       losses,
     },
   }
@@ -549,6 +551,8 @@ function split(section) {
 
 async function buildSection(id, ctx) {
   const { actor, scopedQuery, scope, location, range, level, store, filters: f } = ctx
+  // Where the stock / movement / customer lists look: the one location, the several picked, or everywhere (null).
+  const place = location || (ctx.locationIds ? { id: { [Op.in]: [...ctx.locationIds] } } : null)
   const needsOrders = !["inventory", "movements", "transfers", "sessions", "suppliers", "batches", "comparison"].includes(id)
   let orders = []
   let extras = { completed: [] }
@@ -600,11 +604,8 @@ async function buildSection(id, ctx) {
       const rows = refundsCancelledSection(orders, f).tables.rows
       return { summary: refundsCancelledValues(rows), tables: { orders: rows } }
     }
-    case "locations": {
-      const key = { sales: "total_sales", orders: "orders", refunds: "refunds" }[f.sort]
-      const report = parts.byLocation(completed)
-      return split(key ? { rows: [...report.rows].sort((a, b) => Number(b[key]) - Number(a[key])) } : report)
-    }
+    case "locations":
+      return locationsSection(actor, ctx.locations, completed, f.sort)
     case "inventory": {
       const report = await parts.inventoryReport(actor, scopedQuery, scope, { stockStatus: f.stock_status, expiryStatus: f.expiry_status, type: f.type, supplierId: f.supplier_id })
       const rows = ctx.locationNumbers ? report.rows.filter((row) => ctx.locationNumbers.has(row.location_id)) : report.rows
@@ -650,22 +651,22 @@ async function buildSection(id, ctx) {
       return { summary: taxValues(completed, rules), tables: { taxes: rows } }
     }
     case "comparison":
-      return comparisonSection(actor, scopedQuery, range)
+      return comparisonSection(actor, scopedQuery, range, ctx.locationIds)
     // Discount Performance: every discount given, one list, totals as single values.
     case "offers":
       return discountPerformance(completed, f)
     case "dead_stock":
-      return deadStockSection(actor, location, completed, range, f)
+      return deadStockSection(actor, place, completed, range, f)
     case "forecast":
-      return forecastSection(actor, location, completed, range, f)
+      return forecastSection(actor, place, completed, range, f)
     case "peak_hours":
       return peakHoursSection(completed, store.timezone || "Asia/Karachi")
     case "customers":
-      return customersSection(actor, location, completed, f)
+      return customersSection(actor, place, completed, f)
     case "suppliers":
-      return suppliersSection(actor, location, range, f)
+      return suppliersSection(actor, place, range, f)
     case "variance":
-      return varianceSection(actor, scopedQuery, scope, location, range, f)
+      return varianceSection(actor, scopedQuery, scope, place, range, f, ctx.locationNumbers)
     default:
       throw new AppError("Unknown report", 404)
   }
@@ -694,8 +695,9 @@ const locationView = (locations) => {
   return views.length === 1 ? views[0] : views
 }
 
-function cardsFor(level, location) {
-  return CARDS.filter((card) => !card.allOnly || !location).map((card) => ({
+/** adminOnly: a manager has one location, so By Location is not theirs. */
+function cardsFor(level, role) {
+  return CARDS.filter((card) => !card.adminOnly || role === "store_admin").map((card) => ({
     id: card.id,
     label: card.label,
     about: card.about,
@@ -714,7 +716,7 @@ export async function reportingOverview(actor, query = {}) {
     location: locationView(ctx.locations),
     from: ctx.range.from,
     to: ctx.range.to,
-    cards: cardsFor(ctx.level, ctx.locations.length ? ctx.locations : null),
+    cards: cardsFor(ctx.level, actor.role),
   }
   // with=trend (the dashboard home): the sales of every day of the dates (after refunds).
   if (String(query.with || "").split(",").includes("trend")) {
@@ -736,7 +738,7 @@ export async function reportingSection(actor, section, query = {}) {
   const card = CARD.get(section)
   if (!card) throw new AppError("Unknown report", 404)
   const ctx = await context(actor, query)
-  if (card.allOnly && ctx.locations.length) throw new AppError(`${card.label} needs location=all`, 400)
+  if (card.adminOnly && actor.role !== "store_admin") throw new ForbiddenError(`${card.label} is for the store admin`)
   if (levelRank(card.level) > levelRank(ctx.level)) {
     const err = new ForbiddenError(`${card.label} is in the ${card.level} reporting plan. Upgrade to see it.`)
     err.data = { code: "plan_locked", required_level: card.level, reporting_level: ctx.level }
