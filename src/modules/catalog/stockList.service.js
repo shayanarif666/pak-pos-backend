@@ -1,6 +1,7 @@
 import { Op } from "sequelize"
 import { Category } from "./category.model.js"
 import { Product } from "./product.model.js"
+import { ProductLocation } from "./catalogLocation.model.js"
 import { ProductStock } from "./productStock.model.js"
 import { lotsByStock } from "./stockLots.service.js"
 import { qtyForThreshold, thresholdUnit } from "./stockThreshold.js"
@@ -71,6 +72,31 @@ const pickEnum = (value, allowed, label) => {
   const text = String(value)
   if (!allowed.includes(text)) throw new AppError(`${label} must be ${allowed.join(", ")}`, 400)
   return text
+}
+
+/**
+ * productId -> true when the product's stock is held at every active location of the store: nothing was
+ * picked (sold and stocked at "all"), or every location was picked. False = only at the picked ones.
+ */
+async function heldEverywhere(storeId, productIds) {
+  const [places, products, links] = await Promise.all([
+    Location.findAll({ where: { store_id: storeId, is_active: true }, attributes: ["id"] }),
+    Product.findAll({ where: { id: { [Op.in]: productIds } }, attributes: ["id", "location_scope", "stock_scope", "stock_location_ids"] }),
+    ProductLocation.findAll({ where: { product_id: { [Op.in]: productIds } }, attributes: ["product_id", "location_id"] }),
+  ])
+  const sold = new Map()
+  for (const link of links) sold.set(link.product_id, (sold.get(link.product_id) || new Set()).add(link.location_id))
+  return new Map(
+    products.map((product) => {
+      let picked = product.stock_location_ids
+      if (typeof picked === "string") {
+        try { picked = JSON.parse(picked) } catch { picked = [] }
+      }
+      const soldAt = product.location_scope === "selected" ? sold.get(product.id) || new Set() : null
+      const heldAt = product.stock_scope === "selected" ? new Set(picked || []) : null
+      return [product.id, places.every((place) => (!soldAt || soldAt.has(place.id)) && (!heldAt || heldAt.has(place.id)))]
+    })
+  )
 }
 
 /** { rows (every row that matches, in order), total } for the actor's location scope. */
@@ -227,9 +253,12 @@ export async function listStockRows(scope, query = {}) {
     }
     groups.set(row.key, group)
   }
+  const everywhere = await heldEverywhere(scope.store_id, [...groups.keys()])
   const byLocation = (a, b) => a.location.id - b.location.id
   const totalOf = (stocks) => round4(stocks.reduce((sum, stock) => sum + stock.qty, 0))
-  const list = [...groups.values()].map((group) => {
+  const list = [...groups.entries()].map(([productId, group]) => {
+    // all_locations: its stock is held at every location of the store (whatever locations this reader sees or filters by).
+    group.product.all_locations = everywhere.get(productId) ?? false
     const variants = [...group.variants.values()].sort((a, b) => a.id - b.id)
     for (const variant of variants) variant.stock.sort(byLocation)
     group.own.sort(byLocation)
