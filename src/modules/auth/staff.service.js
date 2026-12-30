@@ -1,3 +1,4 @@
+import { dateBound } from "../orders/reports.service.js"
 import { Op, UniqueConstraintError } from "sequelize"
 import { randomBytes } from "node:crypto"
 import { User } from "./user.model.js"
@@ -238,8 +239,8 @@ export async function getStaffSales(actor, id, query = {}) {
   }
   if (query.from || query.to) {
     where.placed_at = {}
-    if (query.from) where.placed_at[Op.gte] = new Date(query.from)
-    if (query.to) where.placed_at[Op.lte] = new Date(query.to)
+    if (query.from) where.placed_at[Op.gte] = dateBound(query.from)
+    if (query.to) where.placed_at[Op.lte] = dateBound(query.to, true)
   }
 
   const orders = await Order.findAll({

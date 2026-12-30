@@ -1,3 +1,4 @@
+import { dateBound } from "../orders/reports.service.js"
 import { publicVisibility } from "../../db/channelVisibility.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
@@ -114,8 +115,8 @@ export async function listMovements(actor, query = {}) {
   if (query.reason) where.reason = query.reason
   if (query.from || query.to) {
     where.created_at = {}
-    if (query.from) where.created_at[Op.gte] = new Date(query.from)
-    if (query.to) where.created_at[Op.lte] = new Date(query.to)
+    if (query.from) where.created_at[Op.gte] = dateBound(query.from)
+    if (query.to) where.created_at[Op.lte] = dateBound(query.to, true)
   }
 
   const rows = await StockMovement.findAll({

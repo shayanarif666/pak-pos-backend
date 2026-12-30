@@ -26,6 +26,7 @@ import {
   addMoney,
   applyDateRange,
   bucketKey,
+  zonedDay,
   dateBound,
   normalizeChannel,
   orderWhere,
@@ -200,8 +201,7 @@ function trendBucket(placedAt, query) {
   const from = query.from ? String(query.from).slice(0, 10) : ""
   const to = query.to ? String(query.to).slice(0, 10) : ""
   if (from && to && from === to) {
-    const d = new Date(placedAt)
-    return `${String(d.getHours()).padStart(2, "0")}:00`
+    return `${String(zonedDay(placedAt).hour).padStart(2, "0")}:00`
   }
   return bucketKey(placedAt, resolvePeriod(query))
 }
@@ -745,7 +745,8 @@ async function zReports(actor, query, scope, extra = {}) {
       { model: Location, attributes: ["id", "name", "location_id_int"] },
     ],
     order: [["opened_at", "DESC"]],
-    limit: 200,
+    // The /reports endpoints keep their size; the dashboard's report asks for every row (extra.all).
+    ...(extra.all ? {} : { limit: 200 }),
   })
   const orders = sessions.length
     ? await Order.findAll({
@@ -790,7 +791,8 @@ async function zReports(actor, query, scope, extra = {}) {
         location: json.Location?.name || "—",
         location_number: json.Location?.location_id_int ?? null,
         opening_amount: money(json.opening_cash || 0),
-        orders: sold.length,
+        // Like every other report: a fully refunded order is no sale any more.
+        orders: kept.length,
         gross_sales: keptSum((f) => f.gross),
         discounts: keptSum((f) => f.discount),
         net_sales: keptSum((f) => f.net),
@@ -847,7 +849,7 @@ async function inventoryReport(actor, query, scope, extra = {}) {
       { model: Location, attributes: ["id", "name", "location_id_int"] },
     ],
     order: [["qty", "ASC"]],
-    limit: 2000,
+    ...(extra.all ? {} : { limit: 2000 }),
   })
 
   const moveWhere = { store_id: actor.store_id }
@@ -858,7 +860,7 @@ async function inventoryReport(actor, query, scope, extra = {}) {
     delete moveWhere.placed_at
   }
   applyMovementChannel(moveWhere, query)
-  const moves = await StockMovement.findAll({ where: moveWhere })
+  const moves = await StockMovement.findAll({ where: moveWhere, attributes: ["product_id", "location_id", "movement_type", "qty"], raw: true })
   // In / out per product at each location (a stock row is one product at one location).
   const flowKey = (productId, locationId) => `${productId}|${locationId}`
   const flow = new Map()
@@ -940,7 +942,7 @@ async function stockMovementReport(actor, query, scope, extra = {}) {
       { model: Location, attributes: ["id", "name", "location_id_int"] },
     ],
     order: [["created_at", "DESC"]],
-    limit: 300,
+    ...(extra.all ? {} : { limit: 300 }),
   })
   return {
     rows: rows.map((row) => {
@@ -988,7 +990,7 @@ async function transferReport(actor, query, scope, extra = {}) {
       },
     ],
     order: [["created_at", "DESC"]],
-    limit: 300,
+    ...(extra.all ? {} : { limit: 300 }),
   })
   const rows = []
   const summary = { transfers: 0, lines: 0, units_sent: 0, units_received: 0, units_on_the_way: 0, units_cancelled: 0 }

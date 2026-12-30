@@ -1,4 +1,5 @@
 import { Op } from "sequelize"
+import { dateBound } from "../orders/reports.service.js"
 import { AuditLog } from "./auditLog.model.js"
 import { Store } from "../stores/store.model.js"
 import { Location } from "../locations/location.model.js"
@@ -40,16 +41,10 @@ function dateWhere(query) {
   if (!query.from && !query.to) return null
   const created_at = {}
   if (query.from) {
-    const raw = String(query.from).trim()
-    created_at[Op.gte] = /^\d{4}-\d{2}-\d{2}$/.test(raw)
-      ? new Date(`${raw}T00:00:00.000Z`)
-      : new Date(raw)
+    created_at[Op.gte] = dateBound(query.from)
   }
   if (query.to) {
-    const raw = String(query.to).trim()
-    created_at[Op.lte] = /^\d{4}-\d{2}-\d{2}$/.test(raw)
-      ? new Date(`${raw}T23:59:59.999Z`)
-      : new Date(raw)
+    created_at[Op.lte] = dateBound(query.to, true)
   }
   return created_at
 }

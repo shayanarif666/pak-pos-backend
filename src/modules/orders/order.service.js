@@ -1,3 +1,4 @@
+import { dateBound } from "./reports.service.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { visibilityFromOrderChannel, publicVisibility } from "../../db/channelVisibility.js"
@@ -141,8 +142,8 @@ export async function listOrders(actor, query = {}, extraWhere = {}) {
   if (query.payment_status) where.payment_status = query.payment_status
   if (query.from || query.to) {
     where.placed_at = {}
-    if (query.from) where.placed_at[Op.gte] = new Date(query.from)
-    if (query.to) where.placed_at[Op.lte] = new Date(query.to)
+    if (query.from) where.placed_at[Op.gte] = dateBound(query.from)
+    if (query.to) where.placed_at[Op.lte] = dateBound(query.to, true)
   }
   const q = String(query.q || "").trim().replace(/^#/, "")
   if (q && actor.role !== "customer") {
@@ -217,8 +218,8 @@ export async function salesByLocation(actor, query = {}) {
   if (query.payment_method) where.payment_method = query.payment_method
   if (query.from || query.to) {
     where.placed_at = {}
-    if (query.from) where.placed_at[Op.gte] = new Date(query.from)
-    if (query.to) where.placed_at[Op.lte] = new Date(query.to)
+    if (query.from) where.placed_at[Op.gte] = dateBound(query.from)
+    if (query.to) where.placed_at[Op.lte] = dateBound(query.to, true)
   }
 
   const [orderRows, refundRows, locations] = await Promise.all([
@@ -330,8 +331,8 @@ export async function listOrderRefunds(actor, query = {}) {
   if (locationId) where.location_id = locationId
   if (query.from || query.to) {
     where.created_at = {}
-    if (query.from) where.created_at[Op.gte] = new Date(query.from)
-    if (query.to) where.created_at[Op.lte] = new Date(query.to)
+    if (query.from) where.created_at[Op.gte] = dateBound(query.from)
+    if (query.to) where.created_at[Op.lte] = dateBound(query.to, true)
   }
 
   const rows = await OrderRefund.findAll({

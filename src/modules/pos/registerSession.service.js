@@ -1,3 +1,4 @@
+import { dateBound } from "../orders/reports.service.js"
 import { Op } from "sequelize"
 import { RegisterSession } from "./registerSession.model.js"
 import { PosDevice } from "./posDevice.model.js"
@@ -135,8 +136,8 @@ export async function listSessions(actor, query = {}) {
   if (query.status) where.status = query.status
   if (query.from || query.to) {
     where.opened_at = {}
-    if (query.from) where.opened_at[Op.gte] = new Date(query.from)
-    if (query.to) where.opened_at[Op.lte] = new Date(query.to)
+    if (query.from) where.opened_at[Op.gte] = dateBound(query.from)
+    if (query.to) where.opened_at[Op.lte] = dateBound(query.to, true)
   }
   const rows = await RegisterSession.findAll({
     where,

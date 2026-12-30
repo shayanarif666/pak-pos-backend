@@ -47,6 +47,7 @@ import {
   posTransfers,
 } from "./posResponses.js"
 import { AppError } from "../../shared/errors/AppError.js"
+import { dateBound } from "../orders/reports.service.js"
 import { CASH_MOVEMENT_PARTY, CASH_MOVEMENT_TYPE, CUSTOMER_PAYMENT_METHOD, STOCK_MOVEMENT_REASON, STOCK_MOVEMENT_TYPE, TRANSFER_STATUS } from "../../db/enums.js"
 import { CashMovement } from "./cashMovement.model.js"
 import { PosDevice } from "./posDevice.model.js"
@@ -99,11 +100,9 @@ const RANGE_PRESETS = {
 }
 
 function parseDay(value, endOfDay) {
-  // A plain date (2026-10-25) covers the whole day: from its start, to its end.
-  const date = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)
-    ? new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}`)
-    : new Date(value)
-  if (Number.isNaN(date.getTime())) throw new AppError(`${endOfDay ? "to" : "from"} must be a date`, 400)
+  // A plain date (2026-10-25) covers the whole day in Pakistan: from its start, to its end.
+  const date = dateBound(value, endOfDay)
+  if (!date) throw new AppError(`${endOfDay ? "to" : "from"} must be a date`, 400)
   return date
 }
 

@@ -50,9 +50,10 @@ export function normalizeChannel(query = {}) {
   return null
 }
 
-function tzParts(ms, timeZone) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: timeZone || "UTC",
+const formatters = new Map()
+function tzFormatter(zone) {
+  if (!formatters.has(zone)) formatters.set(zone, new Intl.DateTimeFormat("en-US", {
+    timeZone: zone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -60,7 +61,12 @@ function tzParts(ms, timeZone) {
     minute: "2-digit",
     second: "2-digit",
     hourCycle: "h23",
-  })
+  }))
+  return formatters.get(zone)
+}
+
+function tzParts(ms, timeZone) {
+  const fmt = tzFormatter(timeZone || "UTC")
   const map = {}
   for (const part of fmt.formatToParts(new Date(ms))) {
     if (part.type !== "literal") map[part.type] = part.value
@@ -73,6 +79,12 @@ function tzParts(ms, timeZone) {
     minute: Number(map.minute),
     second: Number(map.second),
   }
+}
+
+/** The store's own day (YYYY-MM-DD) and hour of a moment, wherever the server is. */
+export function zonedDay(at = new Date(), timeZone = "Asia/Karachi") {
+  const { year, month, day, hour } = tzParts(new Date(at).getTime(), timeZone || "Asia/Karachi")
+  return { date: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`, hour }
 }
 
 /** Inclusive calendar-day bound in a store timezone (default Asia/Karachi). */
@@ -139,7 +151,8 @@ export function orderWhere(actor, query = {}, statuses = SOLD_ORDER_STATUSES, ti
 }
 
 export function bucketKey(placedAt, period) {
-  const d = new Date(placedAt)
+  // The store's day, written as a UTC date for the week arithmetic below.
+  const d = new Date(`${zonedDay(placedAt).date}T00:00:00Z`)
   const y = d.getUTCFullYear()
   const m = String(d.getUTCMonth() + 1).padStart(2, "0")
   const day = String(d.getUTCDate()).padStart(2, "0")

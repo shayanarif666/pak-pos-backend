@@ -14,7 +14,7 @@ import { getStoreForManager } from "../stores/store.service.js"
 import { loadLocation } from "../catalog/productStock.service.js"
 import { money } from "../commerce/pricing.service.js"
 import { reportParts as parts } from "../orders/reports.pos.service.js"
-import { dateBound, normalizeChannel, reportScope } from "../orders/reports.service.js"
+import { dateBound, normalizeChannel, reportScope, zonedDay } from "../orders/reports.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { filterLines, filterOrders, filterSpecFor, lineTest, parseFilters, resolveFilters } from "./reportFilters.js"
@@ -87,10 +87,9 @@ async function planLevel(store) {
 
 const ymd = (date) => date.toISOString().slice(0, 10)
 
-/** from / to (YYYY-MM-DD); left out = the last 7 days. */
-function dateRange(query) {
-  const today = new Date()
-  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(query.to || "")) ? String(query.to) : ymd(today)
+/** from / to (YYYY-MM-DD); left out = the last 7 days, today being the store's day. */
+function dateRange(query, timeZone) {
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(String(query.to || "")) ? String(query.to) : zonedDay(new Date(), timeZone).date
   const fallbackFrom = new Date(`${to}T00:00:00Z`)
   fallbackFrom.setUTCDate(fallbackFrom.getUTCDate() - (DEFAULT_DAYS - 1))
   const from = /^\d{4}-\d{2}-\d{2}$/.test(String(query.from || "")) ? String(query.from) : ymd(fallbackFrom)
@@ -226,11 +225,16 @@ const productName = (product) => {
   return product.variant_name && !title.endsWith(product.variant_name) ? `${title} · ${product.variant_name}` : title
 }
 
-/** In stock but not sold in the range, with the last sale ever (up to `to`). */
+/** In stock at a location but not sold there in the range, with its last sale there (up to `to`). */
 async function deadStockSection(actor, location, completed, range, f = {}) {
-  const sold = unitsSold(completed)
+  // One line = one product at one location: a sale at another location does not make it sell here.
+  const at = (productId, locationId) => `${productId}|${locationId}`
+  const sold = new Set()
+  for (const { order, figures } of completed) {
+    for (const line of figures.lines) if (line.item.product_id && line.units > 0) sold.add(at(line.item.product_id, order.location_id))
+  }
   const stocks = (await stockRows(actor, location)).filter(
-    (row) => Number(row.qty) > 0 && !sold.has(row.product_id) && (!f.category_id || row.Product?.category_id === f.category_id)
+    (row) => Number(row.qty) > 0 && !sold.has(at(row.product_id, row.location_id)) && (!f.category_id || row.Product?.category_id === f.category_id)
   )
   const ids = [...new Set(stocks.map((row) => row.product_id))]
   const lastSold = new Map()
@@ -238,18 +242,18 @@ async function deadStockSection(actor, location, completed, range, f = {}) {
     const orderWhere = { store_id: actor.store_id, order_status: { [Op.notIn]: ["voided", "cancelled"] }, placed_at: { [Op.lte]: dateBound(range.to, true) } }
     if (location) orderWhere.location_id = location.id
     const rows = await OrderItem.findAll({
-      attributes: ["product_id", [fn("MAX", col("Order.placed_at")), "last_sold_at"]],
+      attributes: ["product_id", [col("Order.location_id"), "location_id"], [fn("MAX", col("Order.placed_at")), "last_sold_at"]],
       where: { product_id: { [Op.in]: ids } },
       include: [{ model: Order, attributes: [], where: orderWhere }],
-      group: ["product_id"],
+      group: ["product_id", col("Order.location_id")],
       raw: true,
     })
-    for (const row of rows) lastSold.set(row.product_id, row.last_sold_at)
+    for (const row of rows) lastSold.set(at(row.product_id, row.location_id), row.last_sold_at)
   }
   const end = dateBound(range.to, true)
   const rows = stocks
     .map((row) => {
-      const last = lastSold.get(row.product_id) || null
+      const last = lastSold.get(at(row.product_id, row.location_id)) || null
       return {
         product: productName(row.Product),
         sku: row.Product?.sku || null,
@@ -279,8 +283,9 @@ async function forecastSection(actor, location, completed, range, f = {}) {
   const rows = [...byProduct.entries()]
     .map(([id, row]) => {
       const units = sold.get(id) || 0
-      const daily = money(units / range.days)
-      const days_left = daily > 0 ? Math.floor(row.stock / daily) : null
+      // Days left from the exact average; only the average shown is rounded.
+      const days_left = units > 0 ? Math.floor(money((row.stock * range.days) / units)) : null
+      const daily = Math.round((units / range.days) * 10000) / 10000
       const status = row.stock <= 0 ? "out" : days_left == null ? "no_sales" : days_left <= 7 ? "critical" : days_left <= 14 ? "low" : "ok"
       return { ...row, units_sold: units, avg_units_per_day: daily, days_left, status }
     })
@@ -443,7 +448,7 @@ const LOSS_REASONS = ["damage", "theft", "expiry", "waste"]
 
 /** Batches whose counted cash differs from expected, and stock lost. */
 async function varianceSection(actor, scopedQuery, scope, location, range, f = {}, locationNumbers = null) {
-  const batches = (await parts.zReports(actor, scopedQuery, scope, { cashierId: f.staff_id })).rows.filter(
+  const batches = (await parts.zReports(actor, scopedQuery, scope, { all: true, cashierId: f.staff_id })).rows.filter(
     (row) => row.status === "CLOSED" && Number(row.variance) !== 0 && (!locationNumbers || locationNumbers.has(row.location_number))
   )
   const where = { store_id: actor.store_id, reason: f.reason || { [Op.in]: LOSS_REASONS }, created_at: { [Op.gte]: dateBound(range.from), [Op.lte]: dateBound(range.to, true) } }
@@ -575,6 +580,7 @@ async function buildSection(id, ctx) {
     // Z-Reports: one list, the batches history.
     case "batches": {
       const report = await parts.zReports(actor, scopedQuery, scope, {
+        all: true,
         status: f.status && f.status !== "all" ? f.status : undefined,
         cashierId: f.staff_id,
         varianceOnly: f.variance_only,
@@ -607,16 +613,16 @@ async function buildSection(id, ctx) {
     case "locations":
       return locationsSection(actor, ctx.locations, completed, f.sort)
     case "inventory": {
-      const report = await parts.inventoryReport(actor, scopedQuery, scope, { stockStatus: f.stock_status, expiryStatus: f.expiry_status, type: f.type, supplierId: f.supplier_id })
+      const report = await parts.inventoryReport(actor, scopedQuery, scope, { all: true, stockStatus: f.stock_status, expiryStatus: f.expiry_status, type: f.type, supplierId: f.supplier_id })
       const rows = ctx.locationNumbers ? report.rows.filter((row) => ctx.locationNumbers.has(row.location_id)) : report.rows
       return { summary: {}, tables: { inventory: rows } }
     }
     case "movements":
       return split(
-        await parts.stockMovementReport(actor, scopedQuery, scope, { movementType: f.movement_type, reason: f.reason, supplierId: f.supplier_id, staffId: f.staff_id, productIds: f.product_ids })
+        await parts.stockMovementReport(actor, scopedQuery, scope, { all: true, movementType: f.movement_type, reason: f.reason, supplierId: f.supplier_id, staffId: f.staff_id, productIds: f.product_ids })
       )
     case "transfers":
-      return split(await parts.transferReport(actor, scopedQuery, scope, { status: f.status, productIds: f.product_ids }))
+      return split(await parts.transferReport(actor, scopedQuery, scope, { all: true, status: f.status, productIds: f.product_ids }))
     case "discounts": {
       const report = await parts.discountReport(actor, completed)
       const { by_source, catalog, sales, rows, ...summary } = report
@@ -648,7 +654,7 @@ async function buildSection(id, ctx) {
         taxable_amount: rule.taxable_amount,
         tax_collected: rule.tax_collected,
       }))
-      return { summary: taxValues(completed, rules), tables: { taxes: rows } }
+      return { summary: taxValues(completed, rules, Object.values(f).some((value) => value != null && value !== "" && value !== "all")), tables: { taxes: rows } }
     }
     case "comparison":
       return comparisonSection(actor, scopedQuery, range, ctx.locationIds)
@@ -676,7 +682,7 @@ async function context(actor, query) {
   if (!["store_admin", "manager"].includes(actor.role)) throw new ForbiddenError("Reporting is for the store admin and managers")
   const store = await getStoreForManager(actor.store_id)
   const { level, plan } = await planLevel(store)
-  const range = dateRange(query)
+  const range = dateRange(query, store.timezone)
   const locations = await resolveLocations(actor, query)
   // One location scopes every query; several are filtered in (orders, batches, sessions, stock).
   const location = locations.length === 1 ? locations[0] : null
@@ -724,7 +730,7 @@ export async function reportingOverview(actor, query = {}) {
     reply.trend = await cached(key, async () => {
       let orders = await parts.loadOrders(actor, ctx.scopedQuery)
       if (ctx.locationIds) orders = orders.filter((order) => ctx.locationIds.has(order.location_id))
-      return dailyTrend(parts.liveOrders(orders).completed, ctx.range)
+      return dailyTrend(parts.liveOrders(orders).completed, ctx.range, ctx.store.timezone)
     })
   }
   return reply

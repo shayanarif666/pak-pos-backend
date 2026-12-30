@@ -2,7 +2,7 @@ import { Op } from "sequelize"
 import { Product } from "../catalog/product.model.js"
 import { PaymentSurcharge } from "../surcharges/paymentSurcharge.model.js"
 import { money } from "../commerce/pricing.service.js"
-import { remainingQty } from "../orders/reports.service.js"
+import { remainingQty, zonedDay } from "../orders/reports.service.js"
 
 /*
  * The twelve reports of the dashboard, in the shape the endpoint docs give them:
@@ -289,7 +289,8 @@ export function cashiersTable(completed, sortKey = "total_sales") {
     }
     const row = groups.get(key)
     const surcharge = Number(figures.taxes.payment_method_tax.total || 0)
-    row.orders += 1
+    // As in Sales Summary: a fully refunded order is no sale any more (its refund still counts).
+    if (!figures.fully_refunded) row.orders += 1
     row.units_sold = money(row.units_sold + figures.units)
     row.gross_sales = money(row.gross_sales + figures.gross)
     row.discounts = money(row.discounts + figures.discount)
@@ -386,38 +387,39 @@ export function discountPerformance(completed, f = {}) {
 
 // ---------- Tax Breakdown: every tax collected (no surcharges: they are in Payments)
 
-export function taxValues(completed, rules) {
+/** filtered: a tax filter is on, so the tax collected is that of the taxes listed. */
+export function taxValues(completed, rules, filtered = false) {
   const kept = completed.filter(({ figures }) => !figures.fully_refunded)
   const lines = keptLines(kept).map(({ line }) => line)
+  const collected = filtered ? sum(rules, "tax_collected") : sum(lines, "tax")
   const byLevel = (level) => sum(rules.filter((rule) => rule.level === level), "tax_collected")
   return {
     orders: kept.length,
     net_sales: sum(lines, "net"),
-    tax_collected: sum(lines, "tax"),
+    tax_collected: collected,
     store_tax: byLevel("store"),
     product_tax: byLevel("product"),
     variant_tax: byLevel("variant"),
     category_tax: byLevel("category"),
-    sales_with_tax: money(sum(lines, "net") + sum(lines, "tax")),
+    sales_with_tax: money(sum(lines, "net") + collected),
   }
 }
 
 
 // ---------- The dashboard home's trend: every day of the dates, its sales and orders (days without sales are 0)
 
-export function dailyTrend(completed, range) {
+/** The days are the store's own, wherever the server is. */
+export function dailyTrend(completed, range, timeZone) {
   const days = new Map()
-  const start = new Date(`${range.from}T00:00:00`)
-  const end = new Date(`${range.to}T00:00:00`)
-  for (let day = new Date(start); day <= end; day.setDate(day.getDate() + 1)) {
-    const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`
+  const start = new Date(`${range.from}T00:00:00Z`)
+  const end = new Date(`${range.to}T00:00:00Z`)
+  for (let day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+    const key = day.toISOString().slice(0, 10)
     days.set(key, { date: key, total_sales: 0, orders: 0 })
   }
   for (const { order, figures } of completed) {
     if (figures.fully_refunded) continue
-    const at = new Date(order.placed_at)
-    const key = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`
-    const row = days.get(key)
+    const row = days.get(zonedDay(order.placed_at, timeZone).date)
     if (!row) continue
     row.total_sales = money(row.total_sales + Number(figures.total || 0))
     row.orders += 1
