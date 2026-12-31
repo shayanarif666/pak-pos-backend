@@ -49,9 +49,13 @@ router.get("/by-domain/:domain", getByDomain)
 router.get("/me", ...tenantStaff, getMyStore)
 // Dashboard: Settings → Store Information (store admin only).
 router.get("/detail", ...tenantStaff, storeDetail)
+// The store itself is the store admin's; a manager runs one location.
 router.patch(
   "/me",
-  ...managerStore,
+  authMiddleware,
+  authorize("store_admin"),
+  tenantMiddleware,
+  requireTenantStore,
   uploadImageFields([
     { name: "logo", maxCount: 1 },
     { name: "favicon", maxCount: 1 },

@@ -31,8 +31,10 @@ function optionalNumber(body, key, { min = 0, max = 100000 } = {}) {
 }
 
 export function parsePatchStore(body) {
+  const name = optionalString(body, "name")
+  if (name === "") throw new AppError("name cannot be empty", 400)
   return {
-    name: optionalString(body, "name"),
+    name,
     legal_name: optionalString(body, "legal_name"),
     owner_name: optionalString(body, "owner_name"),
     address: optionalString(body, "address"),

@@ -22,7 +22,8 @@ router.get(
 router.put(
   "/",
   authMiddleware,
-  authorize("store_admin", "manager"),
+  // One currency for the whole store: only the store admin changes it.
+  authorize("store_admin"),
   tenantMiddleware,
   requireTenantStore,
   validate(parsePutCurrency),

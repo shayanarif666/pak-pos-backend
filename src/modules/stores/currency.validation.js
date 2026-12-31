@@ -13,6 +13,8 @@ export function parsePutCurrency(body) {
   const code = optionalText(body, "code", 3)
   if (code !== undefined) {
     if (!/^[A-Za-z]{3}$/.test(code)) throw new AppError("code must be a 3-letter ISO code, e.g. PKR", 400)
+    const known = Intl.supportedValuesOf?.("currency")
+    if (known && !known.includes(code.toUpperCase())) throw new AppError(`${code.toUpperCase()} is not a currency code`, 400)
     fields.code = code.toUpperCase()
   }
   const name = optionalText(body, "name", 64)

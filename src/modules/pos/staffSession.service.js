@@ -11,6 +11,26 @@ import { User } from "../auth/user.model.js"
 import { PosDevice } from "./posDevice.model.js"
 import { resolveDevice } from "./registerSession.service.js"
 
+// How far a till's clock may be off from the server's.
+const CLOCK_DRIFT_MS = 15 * 60 * 1000
+
+/** A clock in / out time cannot be in the future. */
+function notInFuture(date, label) {
+  if (date && new Date(date).getTime() > Date.now() + CLOCK_DRIFT_MS) throw new AppError(`${label} cannot be in the future`, 400)
+}
+
+/**
+ * When a shift ended: after it started. A clock out a few minutes before the clock in is a till whose clock
+ * is behind the one the clock in was saved with: the shift ends when it started (0 hours, never below).
+ */
+export function shiftEnd(start, end) {
+  const from = new Date(start).getTime()
+  const at = new Date(end).getTime()
+  if (at >= from) return new Date(end)
+  if (from - at <= CLOCK_DRIFT_MS) return new Date(start)
+  throw new AppError("The clock out time cannot be before the clock in time", 400)
+}
+
 /** POS shape: { id, staff, location, device_id, status, opening_at | closing_at } with short numbers. */
 async function publicStaffSession(row, staff) {
   const location = row.location_id ? await Location.findByPk(row.location_id, { attributes: ["location_id_int", "name"] }) : null
@@ -48,6 +68,7 @@ async function audit(action, row, staff) {
  * admin's location_id). A staff member can be clocked in only once at a time.
  */
 export async function clockIn(actor, staff, { clocked_at = null, device_id = null } = {}) {
+  notInFuture(clocked_at, "The clock in time")
   const store = await getStoreForManager(actor.store_id)
   const open = await StaffSession.findOne({
     where: { store_id: store.id, user_id: staff.id, status: "clock_in" },
@@ -86,9 +107,11 @@ export async function clockOut(actor, staff, { clocked_at = null, device_id = nu
     order: [["clock_in_at", "DESC"]],
   })
   if (!row) throw new NotFoundError("This staff member is not clocked in")
+  notInFuture(clocked_at, "The clock out time")
+  const endedAt = shiftEnd(row.clock_in_at, clocked_at || new Date())
   // deviceId: the till they clock out on (its number, UUID or device_uid), at the session's location.
   const device = device_id ? await resolveDevice(actor.store_id, row.location_id || null, { deviceId: String(device_id) }) : null
-  await row.update({ status: "clock_out", clock_out_at: clocked_at || new Date(), clock_out_device_id: device?.id || actor.device_id || null })
+  await row.update({ status: "clock_out", clock_out_at: endedAt, clock_out_device_id: device?.id || actor.device_id || null })
   await audit("clock_out", row, staff)
   return publicStaffSession(row, staff)
 }
@@ -136,6 +159,8 @@ export async function updateStaffSession(actor, id, fields) {
   if ([clockIn, clockOut, inDevice, outDevice].every((value) => value === undefined)) {
     throw new AppError("Send clock_in_at, clock_out_at, clock_in_device_id and / or clock_out_device_id", 400)
   }
+  notInFuture(clockIn, "clock_in_at")
+  notInFuture(clockOut, "clock_out_at")
   const start = clockIn ?? row.clock_in_at
   const end = clockOut ?? row.clock_out_at
   if (end && start && new Date(end) <= new Date(start)) throw new AppError("clock_out_at must be after clock_in_at", 400)
