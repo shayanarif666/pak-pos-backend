@@ -22,7 +22,7 @@ import { listBundles } from "../discounts/bundleDiscount.service.js"
 import { posBulks, posBundles, posOrderDiscount } from "../discounts/discountResponses.js"
 import { listCategories } from "../catalog/category.service.js"
 
-const send = (res, { rows, pagination }) => posHistory.sendPage(res, { rows, pagination })
+const send = (res, { rows, pagination, totals }) => posHistory.sendPage(res, { rows, pagination, totals })
 const map = (page, fn) => ({ ...page, rows: page.rows.map(fn) })
 const statusOf = (active) => (active === false ? "inactive" : "active")
 
@@ -63,7 +63,17 @@ export const transactionLists = asyncHandler(async (req, res) =>
 
 export const transactionOne = asyncHandler(async (req, res) => apiResponse(res, 200, "OK", await posHistory.transactionDetail(req, req.params.id)))
 
-// ---- Products: Product #, Title, SKU, Barcode, Total Variants, Status
+/** The selling price of a product: { from, to } over its active variants (its own price without variants), of one pack when it is only sold in packs; null = no price. */
+function priceRange(product) {
+  const variants = Array.isArray(product.variants) ? product.variants : []
+  const active = variants.filter((row) => row.is_active !== false)
+  const rows = variants.length ? (active.length ? active : variants) : [product]
+  const prices = rows.map((row) => (row.is_pack_product && row.sell_loose === false ? row.pack_selling_price : row.selling_price)).filter((value) => value != null).map(Number)
+  if (!prices.length) return null
+  return { from: Math.min(...prices), to: Math.max(...prices), per_pack: rows.every((row) => row.is_pack_product && row.sell_loose === false) }
+}
+
+// ---- Products: Product #, Title, SKU, Barcode, Price, Total Variants, Status
 const productListRow = (product) => ({
   id: product.id,
   title: product.title,
@@ -72,6 +82,8 @@ const productListRow = (product) => ({
   sku: product.sku,
   barcode: product.barcode,
   category: product.category ?? null,
+  price: priceRange(product),
+  unit: product.unit,
   total_variants: Array.isArray(product.variants) ? product.variants.length : 0,
   is_active: product.is_active !== false,
   status: statusOf(product.is_active),

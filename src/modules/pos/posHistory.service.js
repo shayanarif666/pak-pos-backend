@@ -4,7 +4,7 @@ import { likeText } from "../../shared/utils/like.util.js"
  * short numbers instead of UUIDs. A store admin sees every location (or one with ?location_id=
  * number or UUID); a manager / cashier only their own location.
  */
-import { Op } from "sequelize"
+import { Op, col, fn } from "sequelize"
 import { Order } from "../orders/order.model.js"
 import { OrderRefund } from "../orders/orderRefund.model.js"
 import { Receipt } from "../payments/receipt.model.js"
@@ -287,8 +287,24 @@ function slicePage(list, pageInfo) {
 
 /** Reply of a paged list: data = the page's rows, pagination next to it. */
 export function sendPage(res, result, message = "OK") {
-  return res.status(200).json({ success: true, message, data: result.rows, pagination: result.pagination })
+  return res.status(200).json({ success: true, message, data: result.rows, pagination: result.pagination, ...(result.totals ? { summary: result.totals } : {}) })
 }
+
+// ---- ?with=summary: the totals of every row that matches the filters, not only of the page (the dashboard's cards) ----
+export const wantsSummary = (query) => listOf(query, "with").includes("summary")
+
+/** Rows counted (n) and the columns of `sums` added up, one entry per value of the `by` columns. */
+async function grouped(model, where, by, sums = []) {
+  const rows = await model.findAll({
+    where,
+    attributes: [...by, [fn("COUNT", col("*")), "n"], ...sums.map((key) => [fn("SUM", col(key)), `sum_${key}`])],
+    group: by,
+    raw: true,
+  })
+  return rows.map((row) => ({ ...row, n: Number(row.n), ...Object.fromEntries(sums.map((key) => [key, Number(row[`sum_${key}`] || 0)])) }))
+}
+const addUp = (rows, key = "n") => Math.round(rows.reduce((sum, row) => sum + Number(row[key] || 0), 0) * 10000) / 10000
+const moneyOf = (rows, key) => Math.round(addUp(rows, key) * 100) / 100
 
 // ---- 1. User session history (staff attendance) ----
 export async function staffSessions(req) {
@@ -315,7 +331,16 @@ export async function staffSessions(req) {
     offset: pageInfo.offset,
   })
   const refs = await sessionRefs(rows)
-  return paged(rows.map((row) => sessionListRow(row, refs)), count, pageInfo)
+  const result = paged(rows.map((row) => sessionListRow(row, refs)), count, pageInfo)
+  if (wantsSummary(req.query)) {
+    const [open, staff, locations] = await Promise.all([
+      StaffSession.count({ where: { [Op.and]: [where, { status: "clock_in" }] } }),
+      StaffSession.count({ where, distinct: true, col: "user_id" }),
+      StaffSession.count({ where, distinct: true, col: "location_id" }),
+    ])
+    result.totals = { total: count, on_shift: open, staff, locations }
+  }
+  return result
 }
 
 /** Users, locations and tills the given staff sessions point at. */
@@ -629,7 +654,15 @@ export async function orders(req) {
     offset: pageInfo.offset,
   })
   // Every order in full (lines, taxes, discounts, payments, refund figures): this list is the only way to read orders.
-  return paged(await posOrders(rows.map((row) => row.id)), count, pageInfo)
+  const result = paged(await posOrders(rows.map((row) => row.id)), count, pageInfo)
+  if (wantsSummary(req.query)) {
+    const all = await grouped(Order, where, ["order_status"], ["total_amount"])
+    const sold = all.filter((row) => ["completed", "partial_refunded", "refunded"].includes(row.order_status))
+    const orders = addUp(sold)
+    const sales = moneyOf(sold, "total_amount")
+    result.totals = { total: count, sold: orders, sales, average: orders ? Math.round((sales / orders) * 100) / 100 : 0, refunded: addUp(all.filter((row) => ["refunded", "partial_refunded"].includes(row.order_status))) }
+  }
+  return result
 }
 
 // ---- 5 / 6. Refunds: ?type=complete (whole orders) | partial (some items) ----
@@ -693,7 +726,12 @@ export async function refunds(req) {
     entry.payments = mergeRefundPayments(parts)
     return entry
   })
-  return paged(rows, total, pageInfo)
+  const result = paged(rows, total, pageInfo)
+  if (wantsSummary(req.query)) {
+    const partial = found.filter((row) => row.refund_type !== "complete").length
+    result.totals = { total, partial, complete: total - partial, amount: moneyOf(await grouped(OrderRefund, where, ["refund_type"], ["amount"]), "amount") }
+  }
+  return result
 }
 
 // ---- 7. Stock movements ----
@@ -734,7 +772,16 @@ export async function stockMovements(req) {
     limit: pageInfo.limit,
     offset: pageInfo.offset,
   })
-  return paged(await withProductImages(await posStockMovements(rows), rows), count, pageInfo)
+  const result = paged(await withProductImages(await posStockMovements(rows), rows), count, pageInfo)
+  if (wantsSummary(req.query)) {
+    const [into, out, types] = await Promise.all([
+      StockMovement.sum("qty", { where: { [Op.and]: [where, { qty: { [Op.gt]: 0 } }] } }),
+      StockMovement.sum("qty", { where: { [Op.and]: [where, { qty: { [Op.lt]: 0 } }] } }),
+      grouped(StockMovement, where, ["movement_type"]),
+    ])
+    result.totals = { total: count, stock_in: Number(into || 0), stock_out: Math.abs(Number(out || 0)), adjustments: addUp(types.filter((row) => row.movement_type === "adjustment")) }
+  }
+  return result
 }
 
 /** A product row's image: its featured image, else the first of its images; null = none. */
@@ -832,7 +879,12 @@ export async function stockTransfers(req) {
     limit: pageInfo.limit,
     offset: pageInfo.offset,
   })
-  return paged(await posTransfers(rows), count, pageInfo)
+  const result = paged(await posTransfers(rows), count, pageInfo)
+  if (wantsSummary(req.query)) {
+    const all = await grouped(StockTransfer, where, ["status"])
+    result.totals = { total: count, ...Object.fromEntries(TRANSFER_STATUS.map((name) => [name, addUp(all.filter((row) => row.status === name))])) }
+  }
+  return result
 }
 
 // ---- 9. Offers ----
@@ -889,11 +941,20 @@ export async function customers(req) {
     limit: pageInfo.limit,
     offset: pageInfo.offset,
   })
-  return paged(
+  const result = paged(
     rows.map((row) => posCustomer({ ...row.toJSON(), location_number: row.Location?.location_id_int })),
     count,
     pageInfo
   )
+  if (wantsSummary(req.query)) {
+    const [owing, owed, given] = await Promise.all([
+      Customer.count({ where: { [Op.and]: [where, { remaining_debt: { [Op.gt]: 0 } }] } }),
+      Customer.sum("remaining_debt", { where }),
+      Customer.sum("total_debt", { where }),
+    ])
+    result.totals = { total: count, owing, remaining_debt: Number(owed || 0), total_debt: Number(given || 0) }
+  }
+  return result
 }
 
 // ---- 12. Batch history (cash drawer opening / closing) ----
@@ -922,7 +983,12 @@ export async function batches(req) {
     offset: pageInfo.offset,
   })
   const refs = await batchRefs(rows)
-  return paged(rows.map((row) => batchListRow(row, refs)), count, pageInfo)
+  const result = paged(rows.map((row) => batchListRow(row, refs)), count, pageInfo)
+  if (wantsSummary(req.query)) {
+    const all = await grouped(RegisterSession, where, ["status"], ["cash_sales", "cash_variance"])
+    result.totals = { total: count, open: addUp(all.filter((row) => row.status === "open")), cash_sales: moneyOf(all, "cash_sales"), cash_variance: moneyOf(all, "cash_variance") }
+  }
+  return result
 }
 
 /** A batch in the history list: the drawer only — what it opened with, the cash sales, what was counted at closing. */
@@ -1038,7 +1104,7 @@ export async function staff(req) {
     location: [...rows.map((row) => row.location_id), ...sessionsOfPage.map((session) => session.location_id)],
     device: sessionsOfPage.flatMap((session) => [session.device_id, session.clock_out_device_id]),
   })
-  return paged(
+  const result = paged(
     rows.map((row, index) => ({
       id: row.user_number,
       location: refs.location(row.location_id),
@@ -1055,6 +1121,13 @@ export async function staff(req) {
     count,
     pageInfo
   )
+  if (wantsSummary(req.query)) {
+    const all = await User.findAll({ where, attributes: ["id", "role"], raw: true })
+    const shifts = await clockStatusOf(scope.store_id, all.map((row) => row.id))
+    const has = (role) => all.filter((row) => row.role === role).length
+    result.totals = { total: count, on_shift: [...shifts.values()].filter((status) => status === "clock_in").length, managers: has("manager"), cashiers: has("cashier") }
+  }
+  return result
 }
 
 /** One session of a staff member's history (GET /staff and GET /staff/:id). */
@@ -1142,7 +1215,15 @@ export async function transactions(req) {
     limit: pageInfo.limit,
     offset: pageInfo.offset,
   })
-  return paged(await transactionRows(rows), count, pageInfo)
+  const result = paged(await transactionRows(rows), count, pageInfo)
+  if (wantsSummary(req.query)) {
+    const all = await grouped(Payment, where, ["method", "status"], ["amount"])
+    const paid = all.filter((row) => row.status === "success")
+    const cash = paid.filter((row) => row.method === "cash")
+    const collected = moneyOf(paid, "amount")
+    result.totals = { total: count, collected, cash: moneyOf(cash, "amount"), other: Math.round((collected - moneyOf(cash, "amount")) * 100) / 100 }
+  }
+  return result
 }
 
 /**

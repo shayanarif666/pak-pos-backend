@@ -48,7 +48,7 @@ const MAX_LIMIT = 200
 
 export const CARDS = [
   // Basic
-  { id: "sales", label: "Sales Summary", level: "basic", about: "Orders, gross and net sales, discounts, tax, payment surcharges, refunds and profit: single values, no lists." },
+  { id: "sales", label: "Sales Summary", level: "basic", about: "Orders, gross and net sales, discounts, tax, refunds and profit of these dates." },
   { id: "payments", label: "Payments", level: "basic", about: "Every payment method of the store: what it took, the tax in it, refunds and net." },
   { id: "batches", label: "Z-Reports", level: "basic", about: "Batches History: every batch of the locations, its takings per method, expected vs counted cash." },
   { id: "top_products", label: "By Products", level: "basic", about: "Every product (and variant) sold, with all its figures, best seller first." },
@@ -65,7 +65,7 @@ export const CARDS = [
   { id: "cashiers", label: "By Cashiers", level: "standard", about: "Every cashier's orders, sales, discounts, tax and refunds, highest sales first." },
   { id: "sessions", label: "Sessions History", level: "standard", about: "Every staff session of the locations: clock in, clock out and hours worked." },
   // Advanced
-  { id: "profit", label: "Profit & Margin", level: "advanced", about: "Net sales, cost, tax and gross profit: single values, no lists." },
+  { id: "profit", label: "Profit & Margin", level: "advanced", about: "What the goods sold cost, and the gross profit left on them." },
   { id: "tax", label: "Tax Breakdown", level: "advanced", about: "Every tax collected (store, product, variant, category), with its totals and what each payment method was charged." },
   { id: "comparison", label: "Period Comparison", level: "advanced", about: "These dates against the same number of days just before, with the change." },
   { id: "offers", label: "Discount Performance", level: "advanced", about: "Every discount given (line, order and bundle): orders, units, sales and discount given." },

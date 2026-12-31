@@ -22,7 +22,7 @@ import { posProduct, posProducts } from "../pos/posResponses.js"
 import * as productService from "./product.service.js"
 import { uploadImageBuffer } from "../../shared/utils/cloudinary.util.js"
 import * as posHistory from "../pos/posHistory.service.js"
-import { listStockRows } from "./stockList.service.js"
+import { listStockRows, stockTotals } from "./stockList.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { searchProducts } from "./productSearch.service.js"
@@ -222,6 +222,8 @@ export const listStock = asyncHandler(async (req, res) => {
   return posHistory.sendPage(res, {
     rows: rows.slice(offset, offset + limit),
     pagination: { page, limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) },
+    // with=summary: the dashboard's cards (how many products are low or out).
+    totals: posHistory.wantsSummary(req.query) ? stockTotals(rows) : null,
   })
 })
 

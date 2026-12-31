@@ -285,3 +285,21 @@ export async function listStockRows(scope, query = {}) {
   })
   return { rows: list.map((item) => item.row), total: list.length }
 }
+
+/** Every stock of a row of listStockRows (its own, or of all its variants). */
+const stocksOf = ({ product }) => [...(product.stock || []), ...(product.variants || []).flatMap((variant) => variant.stock)]
+
+/**
+ * How many products need attention, each counted once by its worst stock line: out (a line with nothing left),
+ * low (critical or warning), ok; expiring = products with a lot that is past its date or within 30 days of it.
+ */
+export function stockTotals(rows) {
+  const totals = { total: rows.length, ok: 0, low: 0, out: 0, expiring: 0 }
+  for (const row of rows) {
+    const stocks = stocksOf(row)
+    const has = (...statuses) => stocks.some((stock) => statuses.includes(stock.stock_status))
+    totals[has("out") ? "out" : has("critical", "warning") ? "low" : "ok"] += 1
+    if (stocks.some((stock) => stock.lots.some((lot) => lot.qty > 0 && ["expired", "critical", "warning"].includes(lot.expiry_status)))) totals.expiring += 1
+  }
+  return totals
+}
