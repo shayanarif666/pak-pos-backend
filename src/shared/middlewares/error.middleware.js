@@ -1,13 +1,13 @@
 import { logger } from "../../config/logger.js"
+import { errorText } from "../utils/errorText.util.js"
 
 export function errorMiddleware(err, req, res, _next) {
-  const statusCode = err.statusCode || 500
-  const message =
-    statusCode === 500 && process.env.NODE_ENV !== "development"
-      ? "Internal server error"
-      : err.message || "Internal server error"
+  // A value the database refuses (too large, too long…) is the request's fault: 400 with plain words.
+  const { message: text, dataError } = errorText(err)
+  const statusCode = err.statusCode || (dataError ? 400 : 500)
+  const message = statusCode === 500 && process.env.NODE_ENV !== "development" ? "Internal server error" : text
 
-  if (statusCode >= 500) {
+  if (statusCode >= 500 || (dataError && text !== err.message)) {
     logger.error(err.message, { stack: err.stack, path: req.path })
   }
 

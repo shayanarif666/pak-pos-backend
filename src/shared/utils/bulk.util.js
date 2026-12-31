@@ -1,5 +1,6 @@
 import { AppError } from "../errors/AppError.js"
 import { batchEvents } from "../../realtime/publish.js"
+import { failedRow } from "./errorText.util.js"
 import { createOnce } from "./localId.util.js"
 
 export function extractBulkItems(body) {
@@ -33,13 +34,10 @@ async function runItems(items, handler) {
   const failed = []
   for (let i = 0; i < items.length; i += 1) {
     try {
+      if (items[i] === null || items[i] === undefined) throw new AppError("Each item must be an object", 400)
       created.push(await handler(items[i], i))
     } catch (err) {
-      failed.push({
-        index: i,
-        message: err.message || "Failed",
-        status: err.statusCode || err.status || 400,
-      })
+      failed.push({ index: i, ...failedRow(err) })
     }
   }
   return {

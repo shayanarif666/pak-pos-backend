@@ -3,6 +3,7 @@ import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { bulkStatus, posBulkResponse, extractBulkItems, runBulk } from "../../shared/utils/bulk.util.js"
 import { bulkUpdateResponse } from "../../shared/utils/bulkUpdate.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
+import { failedRow } from "../../shared/utils/errorText.util.js"
 import { createOnce, localIdOf } from "../../shared/utils/localId.util.js"
 import { stockEditRows } from "./stockEditView.js"
 import { parseCreateMovement, parsePatchMovement } from "./stock.validation.js"
@@ -124,7 +125,7 @@ export const createBulk = asyncHandler(async (req, res) => {
         failed.push(...err.rows.map((row) => ({ index, ...row })))
         continue
       }
-      failed.push({ index, message: err.message || "Failed", status: err.statusCode || err.status || 400 })
+      failed.push({ index, ...failedRow(err) })
     }
   }
   const data = { created: moved, failed, created_count: moved.length, failed_count: failed.length }

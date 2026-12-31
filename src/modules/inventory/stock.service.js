@@ -26,6 +26,7 @@ import {
   resolveLocationId,
 } from "../catalog/productStock.service.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
+import { failedRow } from "../../shared/utils/errorText.util.js"
 import { toItemQty } from "../../shared/utils/stockUnit.util.js"
 import { moveSplit, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
 
@@ -182,8 +183,7 @@ export async function createMovements(actor, fields) {
       failed.push({
         variant_id: unit.variant ? (/^\d+$/.test(unit.variant) ? Number(unit.variant) : unit.variant) : null,
         location_id: unit.location ?? fields.location_id ?? null,
-        message: err.message || "Failed",
-        status: err.statusCode || err.status || 400,
+        ...failedRow(err),
       })
     }
   }
