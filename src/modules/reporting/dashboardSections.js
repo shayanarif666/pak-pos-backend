@@ -15,8 +15,10 @@ import { remainingQty, zonedDay } from "../orders/reports.service.js"
 
 const sum = (rows, key) => money(rows.reduce((total, row) => total + Number(row[key] || 0), 0))
 const percentOf = (rows, key) => {
-  const total = rows.reduce((acc, row) => acc + Number(row[key] || 0), 0)
-  return rows.map((row) => ({ ...row, percent: total > 0 ? Math.round((Number(row[key] || 0) / total) * 100) : 0 }))
+  // A row below 0 (more given back than taken) is no part of the whole.
+  const part = (row) => Math.max(0, Number(row[key] || 0))
+  const total = rows.reduce((acc, row) => acc + part(row), 0)
+  return rows.map((row) => ({ ...row, percent: total > 0 ? Math.round((part(row) / total) * 100) : 0 }))
 }
 const jsonArray = (value) => {
   if (Array.isArray(value)) return value
@@ -171,6 +173,8 @@ export function categoriesTable(completed) {
 export async function paymentsSection(storeId, completed, f = {}) {
   const rules = await PaymentSurcharge.findAll({ where: { store_id: storeId }, order: [["surcharge_number", "ASC"]] })
   const groups = new Map()
+  // Refunds taken off what a customer owes: no method's money, so not in refunds or net_amount.
+  let udhaarRefunds = 0
   const rowOf = (method, rule = null) => {
     const key = String(method || "other").toLowerCase()
     if (!groups.has(key)) {
@@ -214,7 +218,10 @@ export async function paymentsSection(storeId, completed, f = {}) {
       const parts = jsonArray(refund.payments)
       if (parts.length) {
         for (const part of parts) {
-          if (part.method === "credit") continue
+          if (part.method === "credit") {
+            udhaarRefunds = money(udhaarRefunds + Number(part.amount || 0))
+            continue
+          }
           const row = rowOf(part.method)
           row.refunds = money(row.refunds + Number(part.amount || 0))
           row.surcharge_refunded = money(row.surcharge_refunded + Number(part.payment_tax_amount || 0))
@@ -227,7 +234,7 @@ export async function paymentsSection(storeId, completed, f = {}) {
       }
     }
   }
-  let rows = [...groups.values()].map((row) => ({ ...row, net_amount: money(Math.max(0, row.amount - row.refunds)) }))
+  let rows = [...groups.values()].map((row) => ({ ...row, net_amount: money(row.amount - row.refunds) }))
   if (f.method) rows = rows.filter((row) => row.method === String(f.method).toLowerCase())
   rows = percentOf(rows, "net_amount")
   return {
@@ -240,6 +247,7 @@ export async function paymentsSection(storeId, completed, f = {}) {
       amount: sum(rows, "amount"),
       refunds: sum(rows, "refunds"),
       net_amount: sum(rows, "net_amount"),
+      ...(f.method ? {} : { udhaar_refunds: udhaarRefunds }),
     },
     tables: { payments: rows },
   }

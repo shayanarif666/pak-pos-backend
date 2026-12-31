@@ -1,4 +1,5 @@
 import { dateBound } from "./reports.service.js"
+import { likeText } from "../../shared/utils/like.util.js"
 import { currencyOf } from "../pos/posResponses.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
@@ -153,7 +154,7 @@ export async function listOrders(actor, query = {}, extraWhere = {}) {
       attributes: ["id"],
       where: {
         store_id: actor.store_id,
-        [Op.or]: [{ name: { [Op.like]: `%${q}%` } }, { phone: { [Op.like]: `%${q}%` } }],
+        [Op.or]: [{ name: { [Op.like]: `%${likeText(q)}%` } }, { phone: { [Op.like]: `%${likeText(q)}%` } }],
       },
     })
     const or = [{ customer_id: { [Op.in]: customers.map((row) => row.id) } }]
@@ -1367,7 +1368,7 @@ export async function refundPosOrder(actor, id, fields, { complete = false, chec
     for (const { line, item, units } of picked) {
       if (line.restock && item.product_id && location) {
         await restockSaleStock(
-          { store, location, productId: item.product_id, qty: units, staffId: actor.id, orderId: order.id, isCustom: Boolean(order.is_custom), item },
+          { store, location, productId: item.product_id, qty: units, staffId: actor.id, orderId: order.id, isCustom: Boolean(order.is_custom), item, returnedAt: refundedAt },
           { transaction }
         )
       }

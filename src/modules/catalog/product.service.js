@@ -33,7 +33,9 @@ import {
 } from "./category.service.js"
 import { ProductLocation } from "./catalogLocation.model.js"
 import { packSizeOf, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
-import { applyStockDelta, loadLocation } from "./productStock.service.js"
+import { likeText } from "../../shared/utils/like.util.js"
+import { fitsUnit, wholeQtyMessage } from "../../shared/utils/stockUnit.util.js"
+import { applyStockDelta, loadLocation, unitQtyProblem } from "./productStock.service.js"
 import { ownDiscountOf } from "./variantDiscount.js"
 import { freeBarcode } from "../../shared/utils/barcode.util.js"
 import { publish } from "../../realtime/publish.js"
@@ -157,12 +159,25 @@ async function stockScopeColumns(storeId, stock_scope, stock_location_ids, soldI
 
 /**
  * Packs + loose units sent with a qty must add up to it: checked before anything is saved (product =
- * the product or variant as it will be).
+ * the product or variant as it will be). opening: its first stock, which must fit its unit (an edit
+ * may send back what is there already, see applyProductStock).
  */
-function assertStockRows(product, rows, label) {
+function assertStockRows(product, rows, label, { opening = false } = {}) {
   for (const row of rows || []) {
-    if (row.number_of_packs !== undefined || row.loose_units !== undefined) stockInUnits(product, row, label)
+    const inPacks = row.number_of_packs !== undefined || row.loose_units !== undefined
+    const qty = inPacks ? stockInUnits(product, row, label).qty : row.stock_unit === "pack" ? 0 : row.qty
+    if (opening && !fitsUnit(product, qty || 0)) throw new AppError(`${label}: ${wholeQtyMessage(product)}`, 400)
   }
+}
+
+/** Every location named in the stock rows (lists = [{ rows, label }]) is one of the store's. */
+async function assertStockLocations(storeId, lists, fallbackRef) {
+  const named = lists.flatMap(({ rows, label }) => (rows || []).map((row) => ({ label, ref: row.location ?? fallbackRef })).filter(({ ref }) => ref != null))
+  if (!named.length) return
+  const locations = await Location.findAll({ where: { store_id: storeId }, attributes: ["id", "location_id_int"] })
+  const known = new Set(locations.flatMap((row) => [row.id, String(row.location_id_int)]))
+  const wrong = named.find(({ ref }) => !known.has(String(ref)))
+  if (wrong) throw new AppError(`${wrong.label}: location ${wrong.ref} does not exist`, 400)
 }
 
 /** The pack fields of a product after an edit. */
@@ -171,6 +186,8 @@ const packAfter = (row, fields) => ({
   is_pack_product: fields.is_pack_product ?? row?.is_pack_product,
   pack_size: fields.pack_size ?? row?.pack_size,
   sell_loose: fields.sell_loose ?? row?.sell_loose,
+  is_weight_based: fields.is_weight_based ?? row?.is_weight_based,
+  unit: fields.unit ?? row?.unit,
 })
 
 /**
@@ -217,6 +234,11 @@ async function applyProductStock({ store, target, rows, held, actor, mode, warni
           transaction,
         })
         delta = Number(entry.qty) - Number(current?.qty || 0)
+      }
+      const wrongQty = await unitQtyProblem(target, entry.qty, { otherwise: delta, transaction })
+      if (wrongQty) {
+        warnings.push(`${label}: ${wrongQty}, skipped`)
+        continue
       }
       await applyStockDelta(
         {
@@ -653,7 +675,7 @@ export async function listProducts(actor, query = {}, { parentsOnly = false, num
     where.category_id = category.id
   }
   if (query.q) {
-    const q = `%${String(query.q).trim()}%`
+    const q = `%${likeText(String(query.q).trim())}%`
     where[Op.or] = [
       { title: { [Op.like]: q } },
       { sku: { [Op.like]: q } },
@@ -887,8 +909,11 @@ export async function createProduct(store, input, actor = null) {
     if (fields.selling_price == null && !fields.is_pack_product) fields.selling_price = first.selling_price ?? 0
   }
   assertPackRules(fields)
-  if (variants?.length) for (const variant of variants) assertStockRows(variant, variant.stock, `variant ${variant.name}`)
-  else assertStockRows(fields, stock, "stock")
+  const stockLists = variants?.length
+    ? variants.map((variant) => ({ rows: variant.stock, label: `variant ${variant.name}`, product: { ...variant, title: variant.name, unit: fields.unit } }))
+    : [{ rows: stock, label: "stock", product: fields }]
+  for (const { rows, label, product } of stockLists) assertStockRows(product, rows, label, { opening: true })
+  await assertStockLocations(store.id, stockLists, stock_location_id)
   const slug = await ensureUniqueSlug(fields.title, async (candidate) => {
     const existing = await Product.findOne({
       where: { store_id: store.id, slug: candidate },
@@ -1125,8 +1150,13 @@ export async function updateProduct(storeId, id, input, actor = null) {
   if (!product.has_variants && !variants?.length) assertStockRows(packAfter(product, fields), stock, "stock")
   for (const variant of variants || []) {
     const row = variant.ref ? (product.variants || []).find((own) => own.id === variant.ref || String(own.variant_number) === variant.ref) : null
-    assertStockRows(packAfter(row, variant), variant.stock, `variant ${variant.name || variant.ref}`)
+    assertStockRows({ ...packAfter(row, variant), unit: fields.unit ?? product.unit }, variant.stock, `variant ${variant.name || variant.ref}`, { opening: !variant.ref })
   }
+  await assertStockLocations(
+    storeId,
+    [{ rows: stock, label: "stock" }, ...(variants || []).map((variant) => ({ rows: variant.stock, label: `variant ${variant.name || variant.ref}` }))],
+    stock_location_id
+  )
   const patch = { ...fields }
   // With variants the product's own level stays 0: send low_stock_threshold on each variant.
   if (fields.low_stock_threshold !== undefined && (product.has_variants || variants?.length)) patch.low_stock_threshold = 0

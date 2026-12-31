@@ -311,10 +311,12 @@ function legacyTaxCollection(taxes) {
 }
 
 function withPercents(rows, valueKey) {
-  const total = rows.reduce((sum, row) => sum + Number(row[valueKey] || 0), 0)
+  // A row below 0 (more given back than taken) is no part of the whole.
+  const part = (row) => Math.max(0, Number(row[valueKey] || 0))
+  const total = rows.reduce((sum, row) => sum + part(row), 0)
   return rows.map((row) => ({
     ...row,
-    percent: total > 0 ? Math.round((Number(row[valueKey] || 0) / total) * 100) : 0,
+    percent: total > 0 ? Math.round((part(row) / total) * 100) : 0,
   }))
 }
 
@@ -467,6 +469,7 @@ function byCategory(completed) {
 /** Per payment method: what was taken, the refunds given back (spread over the order's payments), net. */
 function paymentBreakdown(completed) {
   const groups = new Map()
+  let udhaarRefunds = 0
   const rowOf = (method) => {
     const key = String(method || "other").toUpperCase()
     if (!groups.has(key)) {
@@ -489,7 +492,10 @@ function paymentBreakdown(completed) {
       const parts = Array.isArray(refund.payments) ? refund.payments : null
       if (parts) {
         for (const part of parts) {
-          if (part.method === "credit") continue
+          if (part.method === "credit") {
+            udhaarRefunds = money(udhaarRefunds + Number(part.amount || 0))
+            continue
+          }
           const row = rowOf(part.method)
           addMoney(row, "refunds", part.amount)
           addMoney(row, "tax", -Number(part.payment_tax_amount || 0))
@@ -503,7 +509,7 @@ function paymentBreakdown(completed) {
   }
   const rows = withPercents(
     [...groups.values()]
-      .map((row) => ({ ...row, net_amount: money(Math.max(0, Number(row.gross_amount) - Number(row.refunds))) }))
+      .map((row) => ({ ...row, net_amount: money(Number(row.gross_amount) - Number(row.refunds)) }))
       .sort((a, b) => Number(b.net_amount) - Number(a.net_amount)),
     "net_amount"
   )
@@ -515,6 +521,8 @@ function paymentBreakdown(completed) {
       tax: money(rows.reduce((sum, row) => sum + Number(row.tax), 0)),
       refunds: money(rows.reduce((sum, row) => sum + Number(row.refunds), 0)),
       net_amount: money(rows.reduce((sum, row) => sum + Number(row.net_amount), 0)),
+      // Refunds taken off what a customer owes: no method's money, so not in refunds or net_amount.
+      udhaar_refunds: udhaarRefunds,
     },
   }
 }

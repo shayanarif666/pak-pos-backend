@@ -10,8 +10,9 @@ import { StockMovement } from "../inventory/stockMovement.model.js"
 import { StockLot } from "./stockLot.model.js"
 import { getProduct, publicStock } from "./product.service.js"
 import { nextStockMovementNumber } from "../../shared/utils/counter.util.js"
-import { findLot, lotSource, moveLots, setLotExpiry, soonestExpiry } from "./stockLots.service.js"
+import { coverShortage, findLot, lotSource, moveLots, setLotExpiry, soonestExpiry } from "./stockLots.service.js"
 import { moveSplit, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
+import { fitsUnit, wholeQtyMessage } from "../../shared/utils/stockUnit.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -79,6 +80,22 @@ export async function listLowStocks(actor, query = {}) {
     .filter((row) => row.is_low)
 }
 
+// Written by a sale, refund or transfer: the quantity was settled there.
+const SETTLED_REASONS = ["sale", "refund", "custom_sale", "transfer"]
+
+/**
+ * Why a product cannot have this quantity by its unit (2.5 kg is fine, 2.5 pieces is not), or null.
+ * otherwise = a second number that makes it fine: a change that is whole, or that leaves a whole stock.
+ */
+export async function unitQtyProblem(product, qty, { otherwise = null, transaction } = {}) {
+  const fits = (row) => fitsUnit(row, qty) || (otherwise != null && fitsUnit(row, otherwise))
+  if (!product || fits(product)) return null
+  // A variant is counted in its product's unit (its own copy can be from before the unit was changed).
+  const parent = product.parent_product_id ? await Product.findByPk(product.parent_product_id, { attributes: ["unit"], transaction }) : null
+  const counted = { title: product.title, unit: parent?.unit ?? product.unit, is_weight_based: product.is_weight_based }
+  return fits(counted) ? null : wholeQtyMessage(counted)
+}
+
 export async function applyStockDelta(
   {
     storeId,
@@ -104,6 +121,10 @@ export async function applyStockDelta(
     lot_supplier_id,
     // A sale: the stock may go below 0.
     allow_negative = false,
+    // When it happened (a sale made offline reaches the server later); left out = now.
+    moved_at,
+    // The rest of a deleted lot goes whatever it is.
+    any_qty = false,
     // A pack product: how many of the delta's units are loose (left out = whole packs first), or
     // loose_target = the loose units there are now (a count).
     loose_delta,
@@ -123,7 +144,13 @@ export async function applyStockDelta(
   })
   const oldQty = row ? Number(row.qty) : 0
   const newQty = oldQty + Number(delta)
-  if (newQty < 0 && !allow_negative) throw new AppError("qty cannot be negative", 400)
+  // Stock out by hand cannot go below 0. Stock in always can come: tills sell below 0, and what comes
+  // back or in may not fill that yet.
+  if (newQty < 0 && Number(delta) < 0 && !allow_negative) throw new AppError("qty cannot be negative", 400)
+
+  const product = await Product.findByPk(productId, { transaction })
+  const wrongQty = any_qty || SETTLED_REASONS.includes(reason) ? null : await unitQtyProblem(product, newQty, { otherwise: delta, transaction })
+  if (wrongQty) throw new AppError(wrongQty, 400)
 
   // unit_sold = units sold so far here: a sale (including a manual sale adjustment) adds the
   // units that left, a refund takes back the units that came back.
@@ -151,11 +178,11 @@ export async function applyStockDelta(
       },
       transaction
     )
+    if (signedDelta > 0 && oldQty < 0) await coverShortage(lots, Math.min(signedDelta, -oldQty), transaction)
   } else if (expiry_date !== undefined) {
     await setLotExpiry({ storeId, location, productId, lotRef: lot_id, expiry: expiry_date }, transaction)
   }
 
-  const product = await Product.findByPk(productId, { transaction })
   // Sealed packs and loose units (packSplit.util.js).
   const split = moveSplit(product, { qty: oldQty, looseQty: row?.loose_qty, delta: signedDelta, looseDelta: loose_delta, looseTarget: loose_target })
   const patch = { qty: newQty, loose_qty: split.loose_qty, unit_sold: newSold }
@@ -219,6 +246,8 @@ export async function applyStockDelta(
             order_id: order_id || null,
             lot_id: lot?.lot_id || null,
             lots: lot ? [loose == null ? lot : { ...lot, loose }] : null,
+            // The time of the sale / refund, never one still to come.
+            ...(moved_at && new Date(moved_at) < new Date() ? { created_at: new Date(moved_at) } : {}),
             // A manual movement may name its own visibility; otherwise it follows the stock row.
             ...(visibility || copyVisibility(row)),
           },
@@ -434,6 +463,7 @@ async function deleteLot(actor, ref, { reason_note, productId, locationRef } = {
             reason_note: `Lot ${lot.lot_number} deleted${reason_note ? `: ${reason_note}` : ""}`,
             staff_id: actor.id,
             lot_id: lot.id,
+            any_qty: true,
           },
           { transaction }
         )

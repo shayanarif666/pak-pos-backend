@@ -95,7 +95,8 @@ export function stockInUnits(product, { qty, number_of_packs, loose_units, stock
   }
   const packs = number_of_packs || 0
   const loose = loose_units || 0
-  if (!product.sell_loose && loose) {
+  // Sold by weight: a part of a pack can come in and be left (2.5 kg of a 1 kg pack).
+  if (!product.sell_loose && !product.is_weight_based && loose) {
     throw new AppError(`${label}: ${named} is sold only in whole packs: loose_units must be 0`, 400)
   }
   const total = round4(packs * size + loose)

@@ -800,6 +800,7 @@ export async function createOrder(actor, input) {
           orderId: order.id,
           isCustom: is_custom,
           saleUnit: line.sale_unit,
+          soldAt: placedAt,
         },
         { transaction }
       )

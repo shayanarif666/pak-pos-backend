@@ -180,6 +180,22 @@ export async function moveLots(
   return moved
 }
 
+/**
+ * Stock that came in while the stock was below 0: `units` of it were sold already, so they do not stay
+ * in the lots it went into (moved = what moveLots returned).
+ */
+export async function coverShortage(moved, units, transaction) {
+  let left = round4(units)
+  for (const { lot_id } of moved) {
+    if (left <= 0) break
+    const lot = await StockLot.findByPk(lot_id, { transaction, lock: transaction.LOCK.UPDATE })
+    const qty = Math.min(left, Number(lot?.qty || 0))
+    if (qty <= 0) continue
+    await lot.update({ qty: round4(Number(lot.qty) - qty) }, { transaction })
+    left = round4(left - qty)
+  }
+}
+
 /** A new expiry date for one lot (the one sent, else the one that expires first). */
 export async function setLotExpiry({ storeId, location, productId, lotRef, expiry: rawExpiry }, transaction) {
   const expiry = day(rawExpiry)

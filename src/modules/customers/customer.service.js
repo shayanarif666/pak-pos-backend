@@ -1,3 +1,4 @@
+import { likeText } from "../../shared/utils/like.util.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { Customer } from "./customer.model.js"
@@ -7,6 +8,7 @@ import { Refs } from "../pos/posResponses.js"
 import { copyVisibility, publicVisibility } from "../../db/channelVisibility.js"
 import { nextCustomerNumber } from "../../shared/utils/counter.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
+import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 
 function money(value) {
@@ -54,7 +56,7 @@ async function resolveLocation(storeId, locationId) {
 export async function listCustomers(storeId, query = {}) {
   const where = { store_id: storeId, deleted_at: null }
   if (query.q) {
-    const q = `%${String(query.q).trim()}%`
+    const q = `%${likeText(String(query.q).trim())}%`
     where[Op.or] = [
       { name: { [Op.like]: q } },
       { phone: { [Op.like]: q } },
@@ -79,9 +81,14 @@ export async function getCustomer(storeId, id) {
   return row
 }
 
-/** DELETE /customers/:id — soft delete: hidden from every list and the POS; sales and ledger stay. */
+/**
+ * DELETE /customers/:id — soft delete: hidden from every list and the POS; sales and ledger stay.
+ * Refused while they owe udhaar: the debt would leave the reports with them.
+ */
 export async function deleteCustomer(storeId, id) {
   const row = await getCustomer(storeId, id)
+  const owed = Number(row.remaining_debt || 0)
+  if (owed > 0) throw new ConflictError(`${row.name} still owes ${owed} udhaar. Receive the payment or clear the debt first, then delete.`)
   const view = publicCustomer(row)
   const deleted_at = new Date()
   await row.update({ deleted_at, is_active: false })

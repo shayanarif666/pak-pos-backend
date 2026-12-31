@@ -1,3 +1,4 @@
+import { likeText } from "../../shared/utils/like.util.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { publish } from "../../realtime/publish.js"
@@ -98,7 +99,7 @@ export async function listTaxes(storeId, query = {}) {
   const where = { store_id: storeId }
   if (query.is_active !== undefined && query.is_active !== "") where.is_active = !["false", "0"].includes(String(query.is_active))
   if (query.product_scope) where.product_scope = query.product_scope
-  if (query.q) where.name = { [Op.like]: `%${String(query.q).trim()}%` }
+  if (query.q) where.name = { [Op.like]: `%${likeText(String(query.q).trim())}%` }
   const rows = await StoreTax.findAll({ where, include: [productsInclude], order: [["tax_number", "ASC"]] })
   return rows.map(publicTax)
 }

@@ -1,3 +1,4 @@
+import { likeText } from "../../shared/utils/like.util.js"
 /**
  * POS (channel=pos) GET APIs: the history lists in the same shapes the POST APIs return, with
  * short numbers instead of UUIDs. A store admin sees every location (or one with ?location_id=
@@ -216,7 +217,7 @@ async function staffConditions(scope, query, { column, numberColumn, roles }) {
   }
   const text = queryRef(query, "q")
   if (text) {
-    const like = `%${text}%`
+    const like = `%${likeText(text)}%`
     const users = await User.findAll({
       where: { store_id: scope.store_id, [Op.or]: [{ name: { [Op.like]: like } }, { email: { [Op.like]: like } }, { phone: { [Op.like]: like } }] },
       attributes: ["id"],
@@ -371,7 +372,7 @@ export async function cashMovements(req) {
   if (deviceRef) where.device_id = await idOf(PosDevice, "device_number", scope.store_id, deviceRef, "Device")
   const text = queryRef(req.query, "q")
   if (text) {
-    const like = `%${text}%`
+    const like = `%${likeText(text)}%`
     where[Op.or] = [{ reason: { [Op.like]: like } }, { party_name: { [Op.like]: like } }, ...(isNumber(text) ? [{ movement_number: Number(text) }] : [])]
   }
   const [{ rows, count }, sums] = await Promise.all([
@@ -414,7 +415,7 @@ export async function customerPayments(req) {
   // q: the payment number (2 or #2), or a text in the customer's name / phone or in the note.
   const search = queryRef(req.query, "q")
   if (search) {
-    const like = `%${search}%`
+    const like = `%${likeText(search)}%`
     const found = await Customer.findAll({
       where: { store_id: scope.store_id, [Op.or]: [{ name: { [Op.like]: like } }, { phone: { [Op.like]: like } }] },
       attributes: ["id"],
@@ -693,7 +694,7 @@ export async function stockMovements(req) {
   // q: a text in the product's title, SKU or barcode (or its variant's name, SKU, barcode), in the note, or the movement number.
   const text = queryRef(req.query, "q")
   if (text) {
-    const like = `%${text}%`
+    const like = `%${likeText(text)}%`
     const found = await Product.findAll({
       where: { store_id: scope.store_id, [Op.or]: [{ title: { [Op.like]: like } }, { sku: { [Op.like]: like } }, { barcode: { [Op.like]: like } }, { variant_name: { [Op.like]: like } }] },
       attributes: ["id"],
@@ -778,7 +779,7 @@ export async function stockTransfers(req) {
   // q: a text in a product's title, SKU or barcode (or its variant's), in a location's name, in the note, or the transfer number.
   const text = queryRef(req.query, "q")
   if (text) {
-    const like = `%${text}%`
+    const like = `%${likeText(text)}%`
     const products = await Product.findAll({
       where: { store_id: scope.store_id, [Op.or]: [{ title: { [Op.like]: like } }, { sku: { [Op.like]: like } }, { barcode: { [Op.like]: like } }, { variant_name: { [Op.like]: like } }] },
       attributes: ["id"],
@@ -855,7 +856,7 @@ export async function customers(req) {
   if (scope.location_id) where[Op.and] = [{ [Op.or]: [{ location_id: scope.location_id }, { location_id: null }] }]
   const search = queryRef(req.query, "q")
   if (search) {
-    const like = `%${search}%`
+    const like = `%${likeText(search)}%`
     where[Op.or] = [{ name: { [Op.like]: like } }, { phone: { [Op.like]: like } }, { email: { [Op.like]: like } }]
   }
   if (ids) where.customer_number = { [Op.in]: ids }
@@ -978,7 +979,7 @@ export async function staff(req) {
   // q: a text in the name, email or phone, or the staff number.
   const text = queryRef(req.query, "q")
   if (text) {
-    const like = `%${text}%`
+    const like = `%${likeText(text)}%`
     where[Op.or] = [{ name: { [Op.like]: like } }, { email: { [Op.like]: like } }, { phone: { [Op.like]: like } }, ...(isNumber(text) ? [{ user_number: Number(text) }] : [])]
   }
   if (ids) where.user_number = { [Op.in]: ids }

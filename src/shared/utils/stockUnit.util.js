@@ -30,3 +30,13 @@ export function toItemQty(product, qty, stockUnit) {
   }
   return Number(qty) * packSize
 }
+
+// Units that are measured, so half of one can be sold; every other unit (piece, box, bottle…) is counted.
+const MEASURED_UNITS = new Set(["kg", "gram", "liter", "ml", "meter", "yard", "dozen"])
+
+/** Can the stock of a product be this number? 2.5 only fits one that is measured or sold by weight. */
+export function fitsUnit(product, qty) {
+  return Number.isInteger(Math.round(Number(qty) * 10000) / 10000) || Boolean(product?.is_weight_based) || MEASURED_UNITS.has(product?.unit)
+}
+
+export const wholeQtyMessage = (product) => `${product?.title || "This product"} is counted by the ${product?.unit || "piece"}: the quantity must be a whole number`

@@ -102,6 +102,9 @@ export const create = asyncHandler(async (req, res) => {
   return apiResponse(res, 201, "Product created", product)
 })
 
+/** POS rows keep what the save could not do with the stock sent (stock_warnings). */
+const withStockWarnings = (rows, saved) => rows.map((row, index) => (saved[index]?.stock_warnings ? { ...row, stock_warnings: saved[index].stock_warnings } : row))
+
 export const createBulk = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
   const { local_ids, ...data } = await runBulkOnce(extractBulkItems(req.body), {
@@ -114,7 +117,7 @@ export const createBulk = asyncHandler(async (req, res) => {
     reload: async (saved) => productService.getProductView(await catalogActor(req, null), saved.id, {}, { withSummary: false }),
   })
   if (posShape(req)) {
-    const created = await posProducts(data.created)
+    const created = withStockWarnings(await posProducts(data.created), data.created)
     return posBulkResponse(res, data, "Products Created", withLocalIds(created, local_ids))
   }
   return apiResponse(res, bulkStatus(data), "Bulk products processed", data)
@@ -263,7 +266,7 @@ function bulkProductUpdate(parse, message) {
           req.user
         ),
     })
-    const rows = posShape(req) ? await posProducts(data.created) : data.created
+    const rows = posShape(req) ? withStockWarnings(await posProducts(data.created), data.created) : data.created
     return bulkUpdateResponse(res, data, message, rows)
   })
 }

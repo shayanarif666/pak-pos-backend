@@ -1,3 +1,4 @@
+import { likeText } from "../../shared/utils/like.util.js"
 import { Op } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { Product } from "./product.model.js"
@@ -59,7 +60,7 @@ export async function searchProducts(actor, query = {}) {
   // Variants whose SKU / barcode / name matches: they bring their product.
   const matchedVariants = new Map()
   if (text) {
-    const like = `%${text}%`
+    const like = `%${likeText(text)}%`
     const variants = await Product.findAll({
       where: {
         ...base,
@@ -88,7 +89,7 @@ export async function searchProducts(actor, query = {}) {
   if (and.length) where[Op.and] = and
 
   const q = sequelize.escape(text)
-  const qStart = sequelize.escape(`${text}%`)
+  const qStart = sequelize.escape(`${likeText(text)}%`)
   const exactVariantIds = [...matchedVariants.entries()].filter(([, value]) => value.exact).map(([id]) => sequelize.escape(id))
   const order = text
     ? [

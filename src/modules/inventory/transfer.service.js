@@ -5,7 +5,7 @@ import { StockTransferItem } from "./stockTransferItem.model.js"
 import { ProductStock } from "../catalog/productStock.model.js"
 import { StockLot } from "../catalog/stockLot.model.js"
 import { getProduct, getProductByNumber } from "../catalog/product.service.js"
-import { applyStockDelta, loadLocation } from "../catalog/productStock.service.js"
+import { applyStockDelta, loadLocation, unitQtyProblem } from "../catalog/productStock.service.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
@@ -282,6 +282,8 @@ async function buildLines(storeId, from, destinations, held = new Map()) {
     if (to.id === from.id) throw new ConflictError("A destination cannot be the location the stock leaves from")
     for (const row of dest.products) {
       const product = await productOf(storeId, row.product_id, row.variant_id)
+      const wrongQty = await unitQtyProblem(product, row.qty)
+      if (wrongQty) throw new AppError(wrongQty, 400)
       const existing = lines.find((line) => line.to_location_id === to.id && line.product_id === product.id)
       if (existing) existing.qty += row.qty
       else lines.push({ to_location_id: to.id, product_id: product.id, title: product.title, qty: row.qty })
@@ -431,6 +433,11 @@ export async function receiveTransfer(storeId, id, actor, { to_location_id, prod
       const received = entry ? entry.received_qty : received_qty === undefined ? qty : Number(received_qty)
       if (Number.isNaN(received) || received < 0 || received > qty) {
         throw new AppError(`received_qty must be between 0 and ${qty}`, 400)
+      }
+      if (received !== qty) {
+        const product = await Product.findByPk(line.product_id, { transaction })
+        const wrongQty = await unitQtyProblem(product, received, { transaction })
+        if (wrongQty) throw new AppError(wrongQty, 400)
       }
       // A line of an older transfer takes its qty off the source now; a newer one already did.
       const alreadyOut = Boolean(line.stock_out_at)

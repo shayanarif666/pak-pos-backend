@@ -17,13 +17,14 @@ import {
 import { Product } from "../catalog/product.model.js"
 import { ProductStock } from "../catalog/productStock.model.js"
 import { StockLot } from "../catalog/stockLot.model.js"
-import { moveLots, soonestExpiry } from "../catalog/stockLots.service.js"
+import { coverShortage, moveLots, soonestExpiry } from "../catalog/stockLots.service.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import {
   applyStockDelta,
   loadLocation,
   resolveLocationId,
+  unitQtyProblem,
 } from "../catalog/productStock.service.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { failedRow } from "../../shared/utils/errorText.util.js"
@@ -378,6 +379,7 @@ async function shiftLots(row, diff, transaction) {
   }
   const lots = [...byLot.values()].filter((lot) => Number(lot.qty) !== 0)
   await row.update({ lots: lots.length ? lots : null, lot_id: lots[0]?.lot_id || null }, { transaction })
+  return moved
 }
 
 const looseOfMovement = (lots) => lots.reduce((sum, lot) => sum + Number(lot.loose || 0), 0)
@@ -407,7 +409,7 @@ async function shiftStock(row, diff, transaction) {
   })
   const current = stock ? Number(stock.qty) : 0
   const next = current + diff
-  if (next < 0) {
+  if (next < 0 && diff < 0) {
     throw new AppError(
       `Stock cannot go below 0: there are ${current} left, and this change takes away ${Math.abs(diff)}`,
       400
@@ -434,7 +436,10 @@ async function shiftStock(row, diff, transaction) {
   }
   // The lots move too: back into / out of the movement's own lot(s) first, then FEFO.
   const looseDelta = looseOfShift(row, diff)
-  if (diff !== 0) await shiftLots(row, diff, transaction)
+  if (diff !== 0) {
+    const moved = await shiftLots(row, diff, transaction)
+    if (diff > 0 && current < 0) await coverShortage(moved, Math.min(diff, -current), transaction)
+  }
   // A deleted stock entry that gets stock back shows again; its expiry = the soonest still in stock.
   if (stock && diff !== 0) {
     const soonest = await soonestExpiry(row.location_id, row.product_id, transaction)
@@ -485,6 +490,9 @@ export async function updateMovement(actor, ref, fields) {
     const qty = type === "stock_in" ? Math.abs(raw) : type === "stock_out" ? -Math.abs(raw) : Number(raw)
     if (!qty) throw new AppError("qty must be a non-zero number", 400)
     const diff = qty - oldQty
+    const product = await Product.findByPk(row.product_id, { transaction })
+    const wrongQty = diff ? await unitQtyProblem(product, qty, { transaction }) : null
+    if (wrongQty) throw new AppError(wrongQty, 400)
     const stock = await shiftStock(row, diff, transaction)
     await row.update(
       {

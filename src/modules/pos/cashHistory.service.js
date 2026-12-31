@@ -1,3 +1,4 @@
+import { likeText } from "../../shared/utils/like.util.js"
 /*
  * The history of the cash drawers (dashboard: Cash Movements): one line for everything that happened
  * to a drawer — batch opening, every sale, refund and void, udhaar paid back, Pay In and Pay Out —
@@ -194,7 +195,7 @@ export async function cashHistory(req) {
   const text = queryRef(query, "q")
   if (text) {
     const number = /^#?(\d+)$/.exec(text)
-    values.like = `%${text.replace(/[\\%_]/g, "\\$&")}%`
+    values.like = `%${likeText(text)}%`
     values.number = number ? Number(number[1]) : -1
     where.push("(h.txt LIKE :like OR h.ref = :number)")
   }
