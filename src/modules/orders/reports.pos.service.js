@@ -23,6 +23,7 @@ import { money } from "../commerce/pricing.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { PAYMENT_METHOD, PAYMENT_METHOD_LABEL } from "../../db/enums.js"
 import { isLowStock } from "../catalog/stockThreshold.js"
+import { lineTaxLevels, shareOut } from "./lineTaxes.js"
 import {
   addMoney,
   applyDateRange,
@@ -76,10 +77,10 @@ function lineFigures(order, item, opts = {}) {
   const line_discount = money(Number(item.discount_amount || 0) * share)
   const order_discount = orderSubtotal > 0 ? money(orderDiscount * (lineSubtotal / orderSubtotal) * share) : 0
   const net = money(lineSubtotal * share - order_discount)
-  const sales_tax = money(Number(item.sales_tax_amount || 0) * share)
-  const product_tax = money(Number(item.product_tax_amount || 0) * share)
-  const category_tax = money(Number(item.category_tax_amount || 0) * share)
-  const tax = money(sales_tax + product_tax + category_tax)
+  // The tax the customer paid (tax_amount), shared over the levels: taxes[] may be worked out before the order discount.
+  const charged = lineTaxLevels(item)
+  const tax = money(charged.tax * share)
+  const [sales_tax, product_tax, category_tax] = shareOut([charged.sales_tax * share, charged.product_tax * share, charged.category_tax * share], tax)
   return {
     units: money(left),
     gross,
@@ -132,7 +133,7 @@ function orderFigures(order, opts = {}) {
     addMoney(taxes.payment_method_tax, order.payment_method, paymentTaxKept)
   }
   taxes.payment_method_tax.total = paymentTaxKept
-  taxes.total = money(taxes.sales_tax + taxes.product_tax + taxes.category_tax + paymentTaxKept)
+  taxes.total = money(sum("tax") + paymentTaxKept)
 
   const anyLeft = lines.some((line) => line.units > 0)
   const shipping = anyLeft ? money(order.shipping_fee || 0) : 0

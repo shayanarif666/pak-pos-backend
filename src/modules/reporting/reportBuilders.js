@@ -4,6 +4,7 @@ import { Product } from "../catalog/product.model.js"
 import { PaymentSurcharge } from "../surcharges/paymentSurcharge.model.js"
 import { StoreTax } from "../taxes/storeTax.model.js"
 import { remainingQty } from "../orders/reports.service.js"
+import { chargedLineTaxes, shareOut } from "../orders/lineTaxes.js"
 import { PAYMENT_METHODS, productKind } from "./reportFilters.js"
 
 /* The sections / parts of GET /reporting/:section that are built here (the rest come from
@@ -212,18 +213,19 @@ export async function taxReport(storeId, completed, f) {
       const qty = Number(item.quantity || 0)
       const share = qty > 0 ? remainingQty(item) / qty : 0
       if (share <= 0) continue
-      const taxes = jsonArray(item.line_taxes)
+      const taxes = chargedLineTaxes(item)
       if (taxes.length) {
-        for (const tax of taxes) {
+        const amounts = shareOut(taxes.map((tax) => Number(tax.amount || 0) * share), line.tax)
+        for (const [index, tax] of taxes.entries()) {
           const level = tax.level === "sales" ? "store" : tax.level
           const name = tax.name || "Tax"
-          add(level, name, tax.type || typeOf(level, name, item), tax.rate, Number(tax.amount || 0) * share, tax.id ?? null, line.net, partsOf(order, tax, line.net, share))
+          add(level, name, tax.type || typeOf(level, name, item), tax.rate, amounts[index], tax.id ?? null, line.net, partsOf(order, tax, line.net, share))
         }
       } else {
         // Older sales: only the three tax columns were kept.
-        if (Number(item.sales_tax_amount) > 0) add("store", "Sales Tax", "percentage", null, Number(item.sales_tax_amount) * share)
-        if (Number(item.product_tax_amount) > 0) add("product", "Product Tax", "percentage", null, Number(item.product_tax_amount) * share)
-        if (Number(item.category_tax_amount) > 0) add("category", "Category Tax", "percentage", null, Number(item.category_tax_amount) * share)
+        if (line.sales_tax > 0) add("store", "Sales Tax", "percentage", null, line.sales_tax)
+        if (line.product_tax > 0) add("product", "Product Tax", "percentage", null, line.product_tax)
+        if (line.category_tax > 0) add("category", "Category Tax", "percentage", null, line.category_tax)
       }
     }
     for (const method of PAYMENT_METHODS) {

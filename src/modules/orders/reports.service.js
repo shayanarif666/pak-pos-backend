@@ -7,6 +7,7 @@ import { Payment } from "../payments/payment.model.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { assertPlan } from "../../shared/utils/plan.util.js"
 import { money } from "../commerce/pricing.service.js"
+import { lineTaxLevels } from "./lineTaxes.js"
 import { AppError } from "../../shared/errors/AppError.js"
 
 const PERIODS = new Set(["daily", "weekly", "monthly", "yearly"])
@@ -242,9 +243,10 @@ export function orderTaxCollection(order, refund = { amount: 0, tax: 0 }) {
     const qty = Number(item.quantity || 0)
     const share = qty > 0 ? remainingQty(item) / qty : 0
     if (share <= 0) continue
-    addMoney(collected, "product_tax", Number(item.product_tax_amount || 0) * share)
-    addMoney(collected, "category_tax", Number(item.category_tax_amount || 0) * share)
-    addMoney(collected, "default_store_tax", Number(item.sales_tax_amount || 0) * share)
+    const levels = lineTaxLevels(item)
+    addMoney(collected, "product_tax", levels.product_tax * share)
+    addMoney(collected, "category_tax", levels.category_tax * share)
+    addMoney(collected, "default_store_tax", levels.sales_tax * share)
   }
 
   const orderShare = orderRemainingPreGstShare(order)
