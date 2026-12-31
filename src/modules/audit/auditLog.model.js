@@ -12,6 +12,8 @@ export const AuditLog = sequelize.define(
     location_id: uuidCol(true),
     location_id_int: { type: DataTypes.INTEGER, allowNull: true },
     device_id: uuidCol(true),
+    // The computer the till named in the request.
+    device_uid: { type: DataTypes.STRING(64), allowNull: true },
     actor_type: { type: DataTypes.ENUM(...AUDIT_ACTOR_TYPE), allowNull: false },
     user_id: uuidCol(true),
     action: { type: DataTypes.ENUM(...AUDIT_ACTION), allowNull: false },
@@ -23,6 +25,8 @@ export const AuditLog = sequelize.define(
     ip_address: { type: DataTypes.STRING(64), allowNull: true },
     user_agent: { type: DataTypes.TEXT, allowNull: true },
     note: { type: DataTypes.TEXT, allowNull: true },
+    // With milliseconds: several edits of one record can come in one request, and their order matters.
+    created_at: { type: DataTypes.DATE(3), allowNull: false },
   },
   {
     ...createdOnly,

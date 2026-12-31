@@ -12,6 +12,7 @@ import {
 import * as orderService from "./order.service.js"
 import { orderIdFromRef, resolveOrderRefs } from "./orderRefs.js"
 import { actingAs, resolveStaff } from "../../shared/utils/staff.util.js"
+import { deviceUidOf } from "../../shared/utils/trace.util.js"
 import { posOrder, posOrders, posRefund, posRefunds } from "../pos/posResponses.js"
 import { loadLocation } from "../catalog/productStock.service.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
@@ -104,6 +105,8 @@ export const createBulk = asyncHandler(async (req, res) => {
     const { locationId, location_id, ...orderBody } = item || {}
     const location = (await orderLocation(base, locationId ?? location_id)) || topLocation
     const { staff_ref, ...input } = parseCreateOrder(orderBody)
+    // device_uid once next to orders[]: the till that made them all.
+    if (!input.device_uid) input.device_uid = deviceUidOf(req.body)
     // batchId once next to orders[] covers every order that does not name its own.
     if (!input.register_session_id) input.register_session_id = topBatch
     const actor = actingAs(

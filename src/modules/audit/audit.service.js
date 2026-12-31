@@ -20,6 +20,7 @@ function publicAudit(row) {
     location_number: json.location_id_int,
     location_name: json.Location?.name || json.location_name || null,
     device_id: json.device_id,
+    device_uid: json.device_uid || null,
     actor_type: json.actor_type,
     user_id: json.user_id,
     user_name: json.User?.name || json.user_name || null,

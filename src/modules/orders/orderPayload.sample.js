@@ -15,7 +15,7 @@ const BUNDLE_2 = "Buy 1 Litre & 1 Litre Mountain Dew Get 50% Off"
 export const SAMPLE_ORDERS = [
   // 1) Several levels on one line, an order discount from the Discounts page, paid in cash: GST at its cash rate.
   {
-    local_id: "POS1-20261106-0001",
+    local_id: "1-1-261106-150500-8BFAE7",
     placed_at: "2026-11-06T10:05:00.000Z",
     customer_id: null,
     tax_exempt: false,
@@ -34,7 +34,7 @@ export const SAMPLE_ORDERS = [
     ],
     order_discount: { id: 1, name: "Azaadi Sale", type: "percentage", value: 10 },
     payments: [
-      { method: "cash", bill_amount: 83.79, tax_amount: 17.1, amount: 101, paid: 150 },
+      { local_id: "1-1-261106-150500-8BFAE7-P1", method: "cash", bill_amount: 83.79, tax_amount: 17.1, amount: 101, paid: 150 },
     ],
     summary: {
       currency: "PKR",
@@ -46,7 +46,7 @@ export const SAMPLE_ORDERS = [
 
   // 2) A custom sale: not in the catalog, so no product_id; the shopkeeper's discount and tax go on it with or without an id.
   {
-    local_id: "POS1-20261106-0002",
+    local_id: "1-1-261106-162000-3C91D4",
     placed_at: "2026-11-06T11:20:00.000Z",
     customer_id: null,
     tax_exempt: false,
@@ -66,7 +66,7 @@ export const SAMPLE_ORDERS = [
     ],
     order_discount: null,
     payments: [
-      { method: "cash", bill_amount: 540, tax_amount: 97.2, amount: 637, paid: 1000 },
+      { local_id: "1-1-261106-162000-3C91D4-P1", method: "cash", bill_amount: 540, tax_amount: 97.2, amount: 637, paid: 1000 },
     ],
     summary: {
       currency: "PKR",
@@ -78,7 +78,7 @@ export const SAMPLE_ORDERS = [
 
   // 3) Split payment: 60% of the bill in cash (GST 18%) and 40% by card (GST 8%); a manual order discount.
   {
-    local_id: "POS1-20261106-0003",
+    local_id: "1-1-261106-170000-A47E0B",
     placed_at: "2026-11-06T12:00:00.000Z",
     customer_id: null,
     tax_exempt: false,
@@ -109,8 +109,8 @@ export const SAMPLE_ORDERS = [
     ],
     order_discount: { id: null, name: "Manager discount", type: "fixed", value: 100 },
     payments: [
-      { method: "cash", bill_amount: 501, tax_amount: 129.03, amount: 630, paid: 700 },
-      { method: "card", bill_amount: 334, tax_amount: 48.62, amount: 382.62, paid: 382.62 },
+      { local_id: "1-1-261106-170000-A47E0B-P1", method: "cash", bill_amount: 501, tax_amount: 129.03, amount: 630, paid: 700 },
+      { local_id: "1-1-261106-170000-A47E0B-P2", method: "card", bill_amount: 334, tax_amount: 48.62, amount: 382.62, paid: 382.62 },
     ],
     summary: {
       currency: "PKR",
@@ -122,7 +122,7 @@ export const SAMPLE_ORDERS = [
 
   // 4) Two bundles in one order: bundle 1 (2 x Pepsi 1L, a 500ml free) and bundle 2 (Pepsi 1L + Mountain Dew 1L, 50% off).
   {
-    local_id: "POS1-20261106-0004",
+    local_id: "1-1-261106-181000-5D2F68",
     placed_at: "2026-11-06T13:10:00.000Z",
     customer_id: null,
     tax_exempt: false,
@@ -179,7 +179,7 @@ export const SAMPLE_ORDERS = [
     ],
     order_discount: null,
     payments: [
-      { method: "card", bill_amount: 650, tax_amount: 112, amount: 762, paid: 762 },
+      { local_id: "1-1-261106-181000-5D2F68-P1", method: "card", bill_amount: 650, tax_amount: 112, amount: 762, paid: 762 },
     ],
     summary: {
       currency: "PKR",
@@ -191,4 +191,4 @@ export const SAMPLE_ORDERS = [
 ]
 
 /** The body of POST /orders/bulk. */
-export const SAMPLE_BODY = { storeId: 1, locationId: 1, staffId: 2, batchId: 1, orders: SAMPLE_ORDERS }
+export const SAMPLE_BODY = { storeId: 1, locationId: 1, staffId: 2, batchId: 1, device_uid: "72918346501274", orders: SAMPLE_ORDERS }

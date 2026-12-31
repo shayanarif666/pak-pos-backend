@@ -80,11 +80,29 @@ export async function scopeOf(req) {
   return { store_id, role: user.role, location_id }
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Sales and payments are also found by the till's own number: all of it, or its last part (8BFAE7, 8BFAE7-P1).
+const TILL_NUMBERED = new Set([Order, Payment])
+
+function rowOfTillNumber(model, storeId, ref) {
+  const text = String(ref).trim().replace(/^#/, "")
+  // A short number is the server's own number, never the end of a till number.
+  if (!text || (isNumber(text) && text.length < 5)) return null
+  return model.findOne({
+    where: { store_id: storeId, client_local_id: { [Op.or]: [{ [Op.eq]: text }, { [Op.like]: `%-${likeText(text)}` }] } },
+    attributes: ["id"],
+    order: [["created_at", "DESC"]],
+  })
+}
+
 /** A row reference (short number or UUID) as the row's UUID, or null when not sent. */
 export async function idOf(model, column, storeId, ref, label) {
   if (!ref) return null
-  if (!isNumber(ref)) return ref
-  const row = await model.findOne({ where: { store_id: storeId, [column]: Number(ref) }, attributes: ["id"] })
+  const byTill = TILL_NUMBERED.has(model)
+  if (!isNumber(ref) && !(byTill && !UUID_RE.test(ref))) return ref
+  const row =
+    (isNumber(ref) ? await model.findOne({ where: { store_id: storeId, [column]: Number(ref) }, attributes: ["id"] }) : null) ||
+    (byTill ? await rowOfTillNumber(model, storeId, ref) : null)
   if (!row) throw new NotFoundError(`${label} not found`)
   return row.id
 }
@@ -596,6 +614,9 @@ export async function orders(req) {
   if (batchId) where.register_session_id = batchId
   const custom = queryRef(req.query, "is_custom")
   if (custom != null) where.is_custom = custom === "true" || custom === "1"
+  // ?q= the order number: the till's (all of it or a part) or the server's.
+  const q = String(queryRef(req.query, "q", "search") ?? "").trim().replace(/^#/, "")
+  if (q) where[Op.or] = [{ client_local_id: { [Op.like]: `%${likeText(q)}%` } }, ...(isNumber(q) ? [{ order_number: Number(q) }] : [])]
   if (ids) where.order_number = { [Op.in]: ids }
   const { rows, count } = await Order.findAndCountAll({
     where,
@@ -914,6 +935,10 @@ function batchListRow(row, refs) {
     // The tills (device numbers) it was opened and closed on; null when none was recorded.
     opening_device_id: refs.number("device", row.device_id),
     closing_device_id: refs.number("device", row.close_device_id),
+    opening_device_uid: refs.get("device", row.device_id)?.device_uid || null,
+    closing_device_uid: refs.get("device", row.close_device_id)?.device_uid || null,
+    // Who closed it; staff is who opened it. null = open, or not known.
+    closed_by: refs.staff(row.closed_by),
     opening_amount: num(row.opening_cash),
     cash_sales: num(row.cash_sales),
     total_cash: num(row.counted_cash),
@@ -925,7 +950,7 @@ function batchListRow(row, refs) {
 
 const batchRefs = (rows) =>
   new Refs().loadAll({
-    user: rows.map((row) => row.cashier_id),
+    user: rows.flatMap((row) => [row.cashier_id, row.closed_by]),
     location: rows.map((row) => row.location_id),
     device: rows.flatMap((row) => [row.device_id, row.close_device_id]),
   })
@@ -938,6 +963,10 @@ function batchRow(row, refs) {
     status: row.status,
     opening_device_id: refs.number("device", row.device_id),
     closing_device_id: refs.number("device", row.close_device_id),
+    opening_device_uid: refs.get("device", row.device_id)?.device_uid || null,
+    closing_device_uid: refs.get("device", row.close_device_id)?.device_uid || null,
+    // Who closed it; staff is who opened it. null = open, or not known.
+    closed_by: refs.staff(row.closed_by),
     opening_amount: num(row.opening_cash),
     opening_at: row.opened_at,
     cash_sales: num(row.cash_sales),
@@ -1128,6 +1157,7 @@ export async function transactionRows(rows) {
   const currency = await currencyFor(rows.map((row) => row.store_id))
   return rows.map((row) => ({
     id: row.transaction_number,
+    client_local_id: row.client_local_id || null,
     reference: row.gateway_transaction_id || null,
     order: refs.order(row.order_id),
     location: refs.location(row.location_id),

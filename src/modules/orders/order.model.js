@@ -33,6 +33,10 @@ export const Order = sequelize.define(
     customer_id: uuidCol(true),
     register_session_id: uuidCol(true),
     client_local_id: { type: DataTypes.STRING(255), allowNull: true },
+    // '' except on an old till number (ORD-…), where it is the sale's time (see localIdScope).
+    local_id_scope: { type: DataTypes.STRING(40), allowNull: false, defaultValue: "" },
+    // The computer that made the sale, as the till sent it.
+    device_uid: { type: DataTypes.STRING(64), allowNull: true },
     // The number printed on the till receipt (offline), as the POS sent it.
     local_receipt_number: { type: DataTypes.STRING(64), allowNull: true },
     gross_amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
@@ -130,7 +134,7 @@ export const Order = sequelize.define(
     tableName: "orders",
     indexes: [
       { unique: true, fields: ["store_id", "order_number"] },
-      { unique: true, fields: ["store_id", "client_local_id"] },
+      { unique: true, fields: ["store_id", "client_local_id", "local_id_scope"], name: "orders_store_local_id_scope" },
       { fields: ["store_id", "placed_at"] },
       { fields: ["store_id", "location_id", "channel", "order_status"] },
     ],

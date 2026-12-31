@@ -1,5 +1,8 @@
 import { apiResponse } from "../../shared/utils/apiResponse.js"
-import { catalogActor, staffRefFrom } from "../../shared/utils/staff.util.js"
+import { catalogActor, resolveStaff, staffRefFrom } from "../../shared/utils/staff.util.js"
+import { deviceUidOf } from "../../shared/utils/trace.util.js"
+import { changesBy } from "../../realtime/requestContext.js"
+import { productHistory } from "./productHistory.service.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { bulkStatus, posBulkResponse, extractBulkItems, runBulkOnce, withLocalIds } from "../../shared/utils/bulk.util.js"
@@ -91,10 +94,15 @@ export const getVariant = asyncHandler(async (req, res) => {
   })
 })
 
+/** GET /products/:id/history — every create, edit and delete of the product and its variants, newest first. */
+export const getHistory = asyncHandler(async (req, res) => posHistory.sendPage(res, await productHistory(req)))
+
 export const create = asyncHandler(async (req, res) => {
   const store = await getStoreForManager(req.storeId)
   // staff_id: the PIN-picked staff member adding it (a cashier's product is sold at their location).
-  const product = await productService.createProduct(store, req.body, await catalogActor(req, req.staffRef))
+  const actor = await catalogActor(req, req.staffRef)
+  changesBy({ user_id: actor.id, device_uid: req.deviceUid || null })
+  const product = await productService.createProduct(store, req.body, actor)
   if (posShape(req)) {
     // Every field, with short numbers (id = product_number, category_id = category_number).
     return apiResponse(res, 201, "Products Created", await posProduct(product))
@@ -112,6 +120,7 @@ export const createBulk = asyncHandler(async (req, res) => {
     kind: "product",
     create: async (item) => {
       const actor = await catalogActor(req, staffRefFrom(item) || staffRefFrom(req.body))
+      changesBy({ user_id: actor.id, device_uid: deviceUidOf(item, req.body) })
       return productService.createProduct(store, parseCreateProduct(item), actor)
     },
     reload: async (saved) => productService.getProductView(await catalogActor(req, null), saved.id, {}, { withSummary: false }),
@@ -258,13 +267,14 @@ function bulkProductUpdate(parse, message) {
       column: "product_number",
       label: "Product",
       storeId: req.storeId,
-      handler: async (uuid, fields) =>
-        productService.updateProduct(
-          req.storeId,
-          uuid,
-          parse(await withCategoryRef(req.storeId, fields)),
-          req.user
-        ),
+      handler: async (uuid, fields) => {
+        // staffId / device_uid (on the item or next to items[]): who changed it and on which till. What may be
+        // changed still follows the signed-in user.
+        const user = req.user?.get ? req.user.get({ plain: true }) : req.user
+        const staff = await resolveStaff(req.storeId, staffRefFrom(fields) || staffRefFrom(req.body), user)
+        changesBy({ user_id: staff.id, device_uid: deviceUidOf(fields, req.body) })
+        return productService.updateProduct(req.storeId, uuid, parse(await withCategoryRef(req.storeId, fields)), { ...user, id: staff.id, name: staff.name })
+      },
     })
     const rows = posShape(req) ? withStockWarnings(await posProducts(data.created), data.created) : data.created
     return bulkUpdateResponse(res, data, message, rows)

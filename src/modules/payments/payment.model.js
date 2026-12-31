@@ -16,6 +16,8 @@ export const Payment = sequelize.define(
     order_id: uuidCol(false),
     // Per-store sequence (1, 2, 3...) — the transaction id the POS sees. Set on create.
     transaction_number: { type: DataTypes.INTEGER, allowNull: true },
+    // The till's own number of the payment (the order's number and -P1, -P2…).
+    client_local_id: { type: DataTypes.STRING(128), allowNull: true },
     ...saleChannelVisibilityFields(),
     method: { type: DataTypes.ENUM(...PAYMENT_METHOD), allowNull: false },
     amount: { type: DataTypes.DECIMAL(12, 2), allowNull: false },

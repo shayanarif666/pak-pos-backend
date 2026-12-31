@@ -64,6 +64,7 @@ import * as localIds from "./migrations/20261229120000-local-ids.js"
 import * as customerPayments from "./migrations/20261229150000-customer-payments.js"
 import * as taxMethodValues from "./migrations/20261230120000-tax-method-values.js"
 import * as auditLoginFailed from "./migrations/20261230130000-audit-login-failed.js"
+import * as traceFields from "./migrations/20261231120000-trace-fields.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -193,6 +194,8 @@ const REQUIRED = [
   taxMethodValues,
   // audit_logs.action login_failed (a wrong password or PIN).
   auditLoginFailed,
+  // Which till and person made a change: orders / audit_logs.device_uid, register_sessions.closed_by, payments.client_local_id.
+  traceFields,
 ]
 
 export async function ensureSchema() {

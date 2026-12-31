@@ -127,7 +127,7 @@ async function views(store, lines) {
       type: line.kind,
       number: line.ref,
       occurred_at: line.at,
-      order: order ? { id: order.order_number, status: order.order_status } : null,
+      order: order ? { id: order.order_number, client_local_id: order.client_local_id || null, status: order.order_status } : null,
       cash_in: Number(line.cash_in),
       cash_out: Number(line.cash_out),
       // What the drawer held after it; null = it did not touch a batch's drawer.

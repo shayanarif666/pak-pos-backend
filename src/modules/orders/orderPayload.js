@@ -29,6 +29,7 @@
 import { AppError } from "../../shared/errors/AppError.js"
 import { PAYMENT_METHOD } from "../../db/enums.js"
 import { staffRefFrom } from "../../shared/utils/staff.util.js"
+import { deviceUidOf } from "../../shared/utils/trace.util.js"
 
 export const ITEM_DISCOUNT_LEVELS = ["category", "product", "variant", "store", "bulk", "manual", "bundle"]
 export const ITEM_TAX_LEVELS = ["store", "category", "product", "variant"]
@@ -259,6 +260,7 @@ function parsePayment(row, index) {
   const amount = amountOr0(row, "amount")
   const paid = money(row, "paid", label) ?? amount
   const raw_id = row.transaction_id ?? row.transactionId
+  const local_id = row.local_id ?? row.client_local_id
   return {
     method,
     amount,
@@ -269,6 +271,8 @@ function parsePayment(row, index) {
     surcharge_type: type,
     surcharge_value: type ? value : null,
     surcharge_amount,
+    // The till's own number of this payment (text); not sent = null.
+    client_local_id: local_id == null || typeof local_id === "object" || !String(local_id).trim() ? null : String(local_id).trim().slice(0, 128),
     transaction_id: raw_id == null || raw_id === "" ? null : String(raw_id).trim().slice(0, 255),
   }
 }
@@ -317,6 +321,7 @@ export function parseOrderV2(body) {
     staff_ref: staffRefFrom(body),
     register_session_id: ref(body, ["batch_id", "batchId", "register_session_id"], "order"),
     client_local_id: text(body, "local_id") || text(body, "client_local_id"),
+    device_uid: deviceUidOf(body),
     local_receipt_number: text(body, "local_receipt_number"),
     approval_request_id: text(body, "approval_request_id"),
     placed_at: placedAt,

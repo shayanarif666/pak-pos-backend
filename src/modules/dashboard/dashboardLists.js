@@ -32,6 +32,7 @@ export const orderLists = asyncHandler(async (req, res) =>
     res,
     map(await posHistory.orders(req), (order) => ({
       id: order.id,
+      client_local_id: order.client_local_id,
       placed_at: order.placed_at,
       staff: order.staff,
       total_items: order.summary.total_items,
@@ -49,6 +50,7 @@ export const transactionLists = asyncHandler(async (req, res) =>
     res,
     map(await posHistory.transactions(req), (row) => ({
       id: row.id,
+      client_local_id: row.client_local_id,
       order: row.order,
       paid_at: row.paid_at,
       method: row.method,

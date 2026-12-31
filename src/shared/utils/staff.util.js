@@ -2,6 +2,7 @@ import { Op } from "sequelize"
 import { User } from "../../modules/auth/user.model.js"
 import { NotFoundError } from "../errors/NotFoundError.js"
 import { AppError } from "../errors/AppError.js"
+import { deviceUidOf } from "./trace.util.js"
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -59,6 +60,7 @@ const BRANCH_ROLES = new Set(["manager", "cashier"])
  */
 export function keepStaffRef(req, _res, next) {
   req.staffRef = staffRefFrom(req.body || {})
+  req.deviceUid = deviceUidOf(req.body)
   next()
 }
 

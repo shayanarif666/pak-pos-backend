@@ -47,6 +47,7 @@ function auditRow(fields) {
     location_id: fields.location_id || null,
     location_id_int: fields.location_id_int ?? null,
     device_id: fields.device_id || null,
+    device_uid: fields.device_uid || null,
     user_id: fields.user_id || null,
     channel: fields.channel || null,
     ip_address: fields.ip_address || null,

@@ -13,6 +13,7 @@ function actorFromReq(req) {
   const user = req.user
   return {
     id: user.id,
+    user_number: user.user_number,
     name: user.name,
     email: user.email,
     phone: user.phone,
@@ -22,6 +23,7 @@ function actorFromReq(req) {
     store_id_int: user.store_id_int,
     location_id_int: user.location_id_int,
     device_id: req.auth?.device_id || null,
+    channel: req.auth?.channel || null,
   }
 }
 

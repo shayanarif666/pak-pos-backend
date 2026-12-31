@@ -8,6 +8,7 @@ import { money } from "../commerce/pricing.service.js"
 import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
 import { StaffSession } from "./staffSession.model.js"
 import { nextSessionNumber } from "../../shared/utils/counter.util.js"
+import { resolveStaff } from "../../shared/utils/staff.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -228,6 +229,7 @@ export async function openBatch(actor, staff, fields) {
     location_id: location.id,
     location_id_int: location.location_id_int,
     user_id: staff.id,
+    device_uid: fields.device_uid || null,
     channel: "pos",
     note: "batch opened",
   })
@@ -246,7 +248,7 @@ export async function openBatch(actor, staff, fields) {
  * Batch closing: closes the staff member's open batch (or the one given by batch_id). total_cash
  * is the cash counted in the drawer; note counts may be sent instead.
  */
-export async function closeBatch(actor, staff, fields) {
+export async function closeBatch(actor, staff, { closed_by_ref, ...fields }) {
   let row
   // The till it is closed on: the device that picked the batch, else the one sent with batch_id, else the token's.
   let closeDevice = null
@@ -292,6 +294,9 @@ export async function closeBatch(actor, staff, fields) {
   const expected = expectedCash(row)
   const variance = money(closing - expected)
 
+  // Who closed it: closed_by; closed on the dashboard = the signed-in user; else not known.
+  const closer = closed_by_ref ? await resolveStaff(actor.store_id, closed_by_ref, null) : actor.channel === "pos" ? null : actor
+
   const { batch_id: _batch, total_cash: _total, device_id: _device, device_uid: _uid, ...rest } = fields
   await row.update({
     ...rest,
@@ -302,6 +307,7 @@ export async function closeBatch(actor, staff, fields) {
     status: "closed",
     closed_at: fields.closed_at || new Date(),
     close_device_id: closeDevice?.id || actor.device_id || null,
+    closed_by: closer?.id || null,
   })
 
   await writeAudit({
@@ -312,7 +318,8 @@ export async function closeBatch(actor, staff, fields) {
     store_id_int: row.store_id_int,
     location_id: row.location_id,
     location_id_int: row.location_id_int,
-    user_id: staff.id,
+    user_id: closer?.id || staff.id,
+    device_uid: fields.device_uid || null,
     channel: "pos",
     note: `batch closed, variance ${variance}`,
   })
@@ -325,6 +332,7 @@ export async function closeBatch(actor, staff, fields) {
     device_id: tillOf?.device_number ?? null,
     // The till it was closed on (device number), null without one.
     closing_device_id: closeDevice?.device_number ?? (row.close_device_id ? (await PosDevice.findByPk(row.close_device_id, { attributes: ["device_number"] }))?.device_number ?? null : null),
+    closed_by: closer ? staffSummary(closer) : null,
     total_cash: Number(row.counted_cash),
     closing_at: row.closed_at,
   }

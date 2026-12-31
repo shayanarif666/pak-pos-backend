@@ -16,6 +16,12 @@ export function currentRequest() {
   return storage.getStore() || null
 }
 
+/** Who made what the request saves from here on, and on which computer: { user_id, device_uid } (null = the signed-in user). */
+export function changesBy(by) {
+  const current = storage.getStore()
+  if (current) current.by = by
+}
+
 /** The current request's origin: { deviceId (a POS token's device UUID), actorId }, or nulls. */
 export function currentOrigin() {
   const req = storage.getStore()?.req

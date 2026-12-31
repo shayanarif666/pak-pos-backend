@@ -16,6 +16,8 @@ export const RegisterSession = sequelize.define(
     // The till the batch was opened on, and the one it was closed on.
     device_id: uuidCol(true),
     close_device_id: uuidCol(true),
+    // Who closed it (a manager may close a cashier's batch); cashier_id is who opened it.
+    closed_by: uuidCol(true),
     // A batch (cash drawer): open from batch opening until batch closing.
     status: {
       type: DataTypes.ENUM(...REGISTER_SESSION_STATUS),

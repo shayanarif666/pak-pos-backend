@@ -240,6 +240,7 @@ function whenSaved(transaction, fn) {
 
 function add(current, change, transaction) {
   change.at = new Date()
+  if (current.by) change.by = current.by
   whenSaved(transaction, () => {
     const res = current.req.res
     if (!current.audit) {
@@ -354,6 +355,7 @@ export function mergeChanges(changeList) {
       record = { spec: change.spec, id: change.id, action: null, values: null, before: {}, after: {}, children: {}, statuses: new Set(), at: change.at }
       records.set(key, record)
     }
+    if (change.by) record.by = change.by
     if (change.values) record.values = { ...record.values, ...change.values }
     if (change.statusOnly) record.statuses.add(change.statusOnly)
     if (change.children) {
@@ -589,12 +591,13 @@ async function rowsOf(req, records) {
   const rows = records.map((record) => {
     const values = record.values || {}
     const table = tableOf(record.spec.model)
-    const userId = auth.id || (ownAccount ? (table === "users" ? record.id : values.user_id) : null) || null
+    const userId = record.by?.user_id || auth.id || (ownAccount ? (table === "users" ? record.id : values.user_id) : null) || null
     const title = titleOf(record, names)
     const before = withNames(record.before, names)
     const after = withNames(record.after, names)
     return {
       ...base,
+      device_uid: record.by?.device_uid || null,
       title,
       spec: record.spec,
       actor_type: userId ? "user" : "system",
@@ -620,7 +623,8 @@ async function rowsOf(req, records) {
 export function groupMany(rows) {
   const groups = new Map()
   for (const row of rows) {
-    const key = [row.store_id, row.entity_type, row.action].join("|")
+    // A till's change stays an entry of its own: it is the record's history.
+    const key = [row.store_id, row.entity_type, row.action, row.user_id, row.device_uid ? row.entity_id : ""].join("|")
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(row)
   }

@@ -77,6 +77,8 @@ export function parseCloseBatch(body) {
     staff_ref: staffRefFrom(body, STAFF_KEYS),
     batch_id:
       body.batch_id == null || body.batch_id === "" ? null : String(body.batch_id).trim(),
+    // Who closed it, when that is not the staff member who opened it.
+    closed_by_ref: staffRefFrom(body, ["closed_by", "closedBy"]),
     // The till the batch was opened on: closes that device's open batch of the staff member (when no batch_id).
     device_id: deviceRef(body, "device_id", "deviceId"),
     device_uid: deviceRef(body, "device_uid", "deviceUid"),

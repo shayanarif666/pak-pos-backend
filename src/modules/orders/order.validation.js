@@ -1,6 +1,7 @@
 import { AppError } from "../../shared/errors/AppError.js"
 import { ORDER_CHANNEL, PAYMENT_METHOD } from "../../db/enums.js"
 import { staffRefFrom } from "../../shared/utils/staff.util.js"
+import { deviceUidOf } from "../../shared/utils/trace.util.js"
 import { parseOrderV2 } from "./orderPayload.js"
 
 const UUID_RE =
@@ -270,6 +271,7 @@ export function parseCreateOrder(body) {
     register_session_id: optionalRef(body, ["batch_id", "batchId", "register_session_id"]),
     device_id: optionalUuid(body, "device_id"),
     client_local_id: optionalString(body, "client_local_id"),
+    device_uid: deviceUidOf(body),
     // The number printed on the till (offline) receipt.
     local_receipt_number: optionalString(body, "local_receipt_number"),
     coupon_code: optionalString(body, "coupon_code"),

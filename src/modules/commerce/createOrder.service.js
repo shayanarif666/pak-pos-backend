@@ -24,6 +24,7 @@ import {
 import { nextOrderNumber, nextReceiptNumber } from "../../shared/utils/counter.util.js"
 import { assertPlan } from "../../shared/utils/plan.util.js"
 import { writeAudit } from "../../shared/utils/audit.util.js"
+import { localIdScope } from "../../shared/utils/trace.util.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -180,13 +181,16 @@ function jsonArray(value) {
   return []
 }
 
-async function loadExisting(storeId, clientLocalId, transaction) {
+/** The sale already saved with this till number. An old till number (ORD-…) must also be of the same time. */
+async function loadExisting(storeId, clientLocalId, placedAt, scope, transaction) {
   if (!clientLocalId) return null
-  return Order.findOne({
+  const rows = await Order.findAll({
     where: { store_id: storeId, client_local_id: clientLocalId },
     include: [OrderItem, Payment],
     transaction,
   })
+  if (!scope) return rows[0] || null
+  return rows.find((row) => row.local_id_scope === scope || Math.abs(new Date(row.placed_at) - placedAt) < 1000) || null
 }
 
 async function orderView(order, transaction) {
@@ -352,6 +356,7 @@ function posPricedTotals({ lines, store, input, orderDiscount, couponDiscount })
       paid: money(row.paid ?? amount),
       change: row.method === "cash" ? money(Math.max(0, Number(row.paid ?? amount) - amount)) : 0,
       transaction_id: row.transaction_id || null,
+      client_local_id: row.client_local_id || null,
     }
   })
   // The till totals win; without them they are the sums of what it sent.
@@ -380,6 +385,7 @@ function posPricedTotals({ lines, store, input, orderDiscount, couponDiscount })
     // Every payment as the till sent it: share of the bill, surcharge, amount, handed over, change.
     payment_gst_splits: splits.map((row) => ({
       method: row.method,
+      client_local_id: row.client_local_id ?? null,
       bill_share: row.bill_share,
       surcharge_type: row.surcharge_type,
       surcharge_value: row.surcharge_value,
@@ -432,6 +438,7 @@ export async function createOrder(actor, input) {
   const store = pricingStore(await getStoreForManager(actor.store_id))
   const syncedAt = new Date()
   const placedAt = resolvePlacedAt({ ...input, client_local_id }, syncedAt)
+  const local_id_scope = localIdScope(client_local_id, input.placed_at ? placedAt : null)
   const offline =
     channel === "pos" &&
     (Boolean(input.offline) || syncedAt.getTime() - placedAt.getTime() > OFFLINE_AFTER_MS)
@@ -440,7 +447,7 @@ export async function createOrder(actor, input) {
   // if (offline) await assertPlan(store, "offline_enabled")
 
   return sequelize.transaction(async (transaction) => {
-    const existing = await loadExisting(store.id, client_local_id, transaction)
+    const existing = await loadExisting(store.id, client_local_id, placedAt, local_id_scope, transaction)
     if (existing) return { ...(await orderView(existing, transaction)), idempotent: true }
 
     let session = null
@@ -684,6 +691,8 @@ export async function createOrder(actor, input) {
           customer_id: customer?.id || null,
           register_session_id: session?.id || null,
           client_local_id,
+          local_id_scope,
+          device_uid: input.device_uid || null,
           local_receipt_number: input.local_receipt_number || null,
           gross_amount: totals.gross_amount,
           line_discount_amount: totals.line_discount_amount,
@@ -731,7 +740,7 @@ export async function createOrder(actor, input) {
       )
     } catch (err) {
       if (err instanceof UniqueConstraintError && client_local_id) {
-        const replay = await loadExisting(store.id, client_local_id, transaction)
+        const replay = await loadExisting(store.id, client_local_id, placedAt, local_id_scope, transaction)
         if (replay) return { ...(await orderView(replay, transaction)), idempotent: true }
         throw new ConflictError("Duplicate order")
       }
@@ -844,6 +853,7 @@ export async function createOrder(actor, input) {
           paid_at: isWeb ? null : placedAt,
           // The till's card / wallet reference, if sent; transaction_number is set by the model.
           gateway_transaction_id: row.transaction_id || null,
+          client_local_id: row.client_local_id || null,
         },
         { transaction }
       )

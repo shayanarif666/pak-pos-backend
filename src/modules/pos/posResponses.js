@@ -62,9 +62,9 @@ const KINDS = {
   supplier: { model: Supplier, attributes: ["id", "supplier_number", "name", "phone"] },
   customer: { model: Customer, attributes: ["id", "customer_number", "name", "phone", "remaining_debt", "advance"] },
   batch: { model: RegisterSession, attributes: ["id", "session_number", "status"] },
-  order: { model: Order, attributes: ["id", "order_number", "order_status"] },
+  order: { model: Order, attributes: ["id", "order_number", "order_status", "client_local_id"] },
   receipt: { model: Receipt, attributes: ["id", "receipt_number"] },
-  device: { model: PosDevice, attributes: ["id", "device_number", "name"] },
+  device: { model: PosDevice, attributes: ["id", "device_number", "name", "device_uid"] },
 }
 
 /** Rows of other tables a reply points at, loaded per table with one IN (...) query. */
@@ -157,7 +157,7 @@ export class Refs {
   }
   order(id) {
     const row = this.get("order", id)
-    return row ? { id: row.order_number, status: row.order_status } : null
+    return row ? { id: row.order_number, client_local_id: row.client_local_id || null, status: row.order_status } : null
   }
 }
 
@@ -398,6 +398,7 @@ function orderView(order, refs, currency, remainingAmount = 0, receipts = new Ma
   return {
     id: order.order_number,
     client_local_id: order.client_local_id || null,
+    device_uid: order.device_uid || null,
     local_receipt_number: order.local_receipt_number || null,
     receiptId: receipts.get(order.id) ?? null,
     location: refs.location(order.location_id),
@@ -419,6 +420,7 @@ function orderView(order, refs, currency, remainingAmount = 0, receipts = new Ma
       const type = row.surcharge_type || (Number(row.gst_percent) > 0 ? "percentage" : null)
       return {
         method: row.method,
+        client_local_id: row.client_local_id ?? null,
         bill_amount: num(row.bill_share) ?? Number(((Number(row.amount) || 0) - surchargeAmount).toFixed(2)),
         tax_amount: row.tax_amount == null ? null : num(row.tax_amount),
         surcharge_active: row.surcharge_active == null ? surchargeAmount > 0 : Boolean(row.surcharge_active),

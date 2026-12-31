@@ -24,6 +24,7 @@ import {
 import {
   create,
   createBulk,
+  getHistory,
   getImage,
   getOne,
   getVariant,
@@ -114,6 +115,7 @@ router.patch(
   validate(parseWeightPatch),
   patchWeight
 )
+router.get("/:id/history", ...catalogWrite, getHistory)
 router.get("/:id", ...catalogRead, getOne)
 router.patch(
   "/:id",

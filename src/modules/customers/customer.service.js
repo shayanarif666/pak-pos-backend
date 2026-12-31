@@ -204,6 +204,7 @@ export async function listCredit(storeId, customerId) {
     location: refs.location(row.location_id),
     batch_number: refs.number("batch", row.batch_id),
     order_number: refs.number("order", row.order_id),
+    order_local_id: refs.get("order", row.order_id)?.client_local_id || null,
   }))
 }
 
