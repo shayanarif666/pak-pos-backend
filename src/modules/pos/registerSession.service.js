@@ -24,7 +24,7 @@ const NOTE_VALUES = [
   ["note_20_count", 20],
 ]
 
-function expectedCash(row) {
+export function expectedCash(row) {
   return money(
     Number(row.opening_cash) +
       Number(row.cash_in) +
@@ -104,7 +104,7 @@ async function getSessionByIdOrNumber(storeId, idOrNumber) {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /** A till named by its pos_devices id, its own hardware id (device_uid) or its short number. */
-function deviceMatch(ref) {
+export function deviceMatch(ref) {
   return [{ device_uid: ref }, ...(UUID_RE.test(ref) ? [{ id: ref }] : []), ...(/^[0-9]+$/.test(ref) ? [{ device_number: Number(ref) }] : [])]
 }
 

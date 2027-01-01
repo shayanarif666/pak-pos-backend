@@ -15,8 +15,11 @@ import { OrderRefund } from "../orders/orderRefund.model.js"
 import { dateBound } from "../orders/reports.service.js"
 import { money } from "../commerce/pricing.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
+import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { CashMovement } from "./cashMovement.model.js"
+import { PosDevice } from "./posDevice.model.js"
 import { RegisterSession } from "./registerSession.model.js"
+import { deviceMatch, expectedCash } from "./registerSession.service.js"
 import { publicCashMovement } from "./cashMovement.service.js"
 import { Refs } from "./posResponses.js"
 import { idOf, listOf, locationWhere, paged, pageOf, queryRef, scopeOf, staffOf } from "./posHistory.service.js"
@@ -217,4 +220,65 @@ export async function cashHistory(req) {
   }
   summary.net = money(summary.sales + summary.udhaar + summary.pay_in - summary.refunds - summary.pay_out)
   return { ...paged(await views(scope.store_id, lines), count, pageInfo), summary }
+}
+
+/**
+ * The batch whose drawer is asked about: batchId (open or closed), else the open batch of the device,
+ * else of the staff member (default: the signed-in user). null = no open batch.
+ */
+async function drawerBatch(req) {
+  const { query } = req
+  const scope = await scopeOf(req)
+  const where = { store_id: scope.store_id, deleted_at: null, ...(scope.location_id ? { location_id: scope.location_id } : {}) }
+  const batchRef = queryRef(query, "batchId", "batch_id")
+  if (batchRef) {
+    const row = await RegisterSession.findOne({ where: { ...where, id: await idOf(RegisterSession, "session_number", scope.store_id, batchRef, "Batch") } })
+    if (!row) throw new NotFoundError("Batch not found")
+    return row
+  }
+  const openOf = (owner) => RegisterSession.findOne({ where: { ...where, ...owner, status: "open" }, order: [["opened_at", "DESC"], ["session_number", "DESC"]] })
+  const staffId = await staffOf(scope, query)
+  const deviceRef = queryRef(query, "deviceId", "device_id", "device_uid")
+  if (deviceRef) {
+    const device = await PosDevice.findOne({ where: { store_id: scope.store_id, [Op.or]: deviceMatch(deviceRef) }, attributes: ["id"] })
+    if (!device) throw new NotFoundError("Device not found")
+    const row = await openOf({ device_id: device.id })
+    if (row || !staffId) return row
+  }
+  return openOf({ cashier_id: staffId || req.user.id })
+}
+
+/**
+ * GET /cash-movements/expected-cash — the batch's own figures (the ones it is closed with), split into
+ * sales, refunds, udhaar paid back and the other Pay Ins / Pay Outs, so they always add up to expected_cash.
+ */
+export async function expectedInDrawer(req) {
+  const batch = await drawerBatch(req)
+  if (!batch) return null
+  const [[sums], refs] = await Promise.all([
+    select(
+      `SELECT SUM(IF(h.kind IN ('refund', 'void'), h.cash_out, 0)) AS refunds, SUM(IF(h.kind = 'udhaar', h.cash_in, 0)) AS udhaar
+       FROM (${parts(true)}) h WHERE h.drawer = 1`,
+      { store: batch.store_id, batches: [batch.id] }
+    ),
+    new Refs().loadAll({ user: [batch.cashier_id], location: [batch.location_id], device: [batch.device_id] }),
+  ])
+  const refunds = money(Number(sums.refunds || 0))
+  const udhaar = money(Number(sums.udhaar || 0))
+  return {
+    batch: { id: batch.session_number, status: batch.status },
+    location: refs.location(batch.location_id),
+    staff: refs.staff(batch.cashier_id),
+    device_id: refs.number("device", batch.device_id),
+    opening_at: batch.opened_at,
+    closing_at: batch.closed_at || null,
+    opening_amount: Number(batch.opening_cash),
+    // The batch keeps its cash sales with the refunds and voids already taken off.
+    cash_sales: money(Number(batch.cash_sales) + refunds),
+    cash_refunds: refunds,
+    udhaar_received: udhaar,
+    other_pay_in: money(Number(batch.cash_in) - udhaar),
+    pay_out: Number(batch.cash_out),
+    expected_cash: expectedCash(batch),
+  }
 }

@@ -7,7 +7,7 @@ import { CashMovement } from "./cashMovement.model.js"
 import { parseCreateCashMovement, parsePatchCashMovement } from "./cashMovement.validation.js"
 import * as cashService from "./cashMovement.service.js"
 import * as posHistory from "./posHistory.service.js"
-import { cashHistory } from "./cashHistory.service.js"
+import { cashHistory, expectedInDrawer } from "./cashHistory.service.js"
 import { softDelete } from "../trash/softDelete.js"
 
 /** GET /cash-movements — a page of movements, with the summary of every matching one. */
@@ -20,6 +20,11 @@ export const list = asyncHandler(async (req, res) => {
 export const history = asyncHandler(async (req, res) => {
   const result = await cashHistory(req)
   return res.status(200).json({ success: true, message: "OK", data: result.rows, pagination: result.pagination, summary: result.summary })
+})
+
+/** GET /cash-movements/expected-cash — what a batch's drawer should hold now, and how it adds up. */
+export const expectedCash = asyncHandler(async (req, res) => {
+  return apiResponse(res, 200, "Expected Cash in Drawer", await expectedInDrawer(req))
 })
 
 export const getOne = asyncHandler(async (req, res) => {
