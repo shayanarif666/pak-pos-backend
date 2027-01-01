@@ -960,7 +960,8 @@ export async function customers(req) {
 // ---- 12. Batch history (cash drawer opening / closing) ----
 export async function batches(req) {
   const scope = await scopeOf(req)
-  const pageInfo = pageOf(req.query)
+  const ids = idsParam(req.query)
+  const pageInfo = pageFor(req.query, ids)
   const where = {
     store_id: scope.store_id,
     ...(await locationWhere(scope, req.query)),
@@ -975,6 +976,7 @@ export async function batches(req) {
     if (!["open", "closed"].includes(status)) throw new AppError("status must be open or closed", 400)
     where.status = status
   }
+  if (ids) where.session_number = { [Op.in]: ids }
   const { rows, count } = await RegisterSession.findAndCountAll({
     where,
     // The number settles batches opened at the same moment, so no page repeats or misses one.

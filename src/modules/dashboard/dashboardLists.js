@@ -6,6 +6,7 @@
 import { Op } from "sequelize"
 import { apiResponse } from "../../shared/utils/apiResponse.js"
 import { asyncHandler } from "../../shared/utils/asyncHandler.js"
+import { likeText } from "../../shared/utils/like.util.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import * as posHistory from "../pos/posHistory.service.js"
@@ -25,6 +26,20 @@ import { listCategories } from "../catalog/category.service.js"
 const send = (res, { rows, pagination, totals }) => posHistory.sendPage(res, { rows, pagination, totals })
 const map = (page, fn) => ({ ...page, rows: page.rows.map(fn) })
 const statusOf = (active) => (active === false ? "inactive" : "active")
+
+/** ?q= and ?ids= of a list: a text found in any of the columns (or the row's own number), only these numbers. */
+function searchWhere(query, columns, numberColumn) {
+  const text = String(query.q ?? "").trim()
+  const ids = posHistory.idsParam(query)
+  const like = { [Op.like]: `%${likeText(text)}%` }
+  return {
+    ids,
+    where: {
+      ...(text ? { [Op.or]: [...columns.map((column) => ({ [column]: like })), ...(/^\d{1,9}$/.test(text) ? [{ [numberColumn]: Number(text) }] : [])] } : {}),
+      ...(ids ? { [numberColumn]: { [Op.in]: ids } } : {}),
+    },
+  }
+}
 
 // ---- Orders: Order #, Date, Cashier, Total Items, Total Amount, Status
 export const orderLists = asyncHandler(async (req, res) =>
@@ -207,8 +222,10 @@ const userView = (user, { pin }) => ({
 
 export const locationLists = asyncHandler(async (req, res) => {
   const scope = await posHistory.scopeOf(req)
-  const { page, limit, offset } = posHistory.pageOf(req.query)
-  const all = await locationsWithStaff(scope.store_id, { ...scope, location_id: req.auth?.location_id || req.user.location_id })
+  // q: a text in the name or city, or the location number; ids: only these locations.
+  const { ids, where } = searchWhere(req.query, ["name", "city"], "location_id_int")
+  const { page, limit, offset } = posHistory.pageFor(req.query, ids)
+  const all = await locationsWithStaff(scope.store_id, { ...scope, location_id: req.auth?.location_id || req.user.location_id }, where)
   const rows = all.slice(offset, offset + limit).map(({ location, users }) => {
     const manager = managerOf(users)
     return {
@@ -254,8 +271,15 @@ export const locationOne = asyncHandler(async (req, res) => {
 // ---- Devices: Device #, Device Id, Location (name), Status
 export const deviceLists = asyncHandler(async (req, res) => {
   const scope = await posHistory.scopeOf(req)
-  const { page, limit, offset } = posHistory.pageOf(req.query)
-  const where = { store_id: scope.store_id, ...(scope.location_id ? { location_id: scope.location_id } : {}) }
+  // q: a text in the Device Id or name, or the device number; ids: only these devices.
+  const search = searchWhere(req.query, ["device_uid", "name"], "device_number")
+  const { page, limit, offset } = posHistory.pageFor(req.query, search.ids)
+  const where = { store_id: scope.store_id, ...search.where, ...(scope.location_id ? { location_id: scope.location_id } : {}) }
+  // usable_at: a location number — the tills a shift there can use: the ones at it and the ones with no location yet.
+  if (/^\d+$/.test(String(req.query.usable_at ?? "")) && !scope.location_id) {
+    const at = await Location.findOne({ where: { store_id: scope.store_id, location_id_int: Number(req.query.usable_at) }, attributes: ["id"] })
+    where.location_id = { [Op.or]: [at?.id ?? null, null] }
+  }
   const { rows, count } = await PosDevice.findAndCountAll({ where, include: [{ model: Location, attributes: ["location_id_int", "name"] }], order: [["device_number", "ASC"]], limit, offset })
   return send(res, {
     rows: rows.map((row) => ({

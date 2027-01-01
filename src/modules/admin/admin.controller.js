@@ -70,8 +70,9 @@ export const registerStore = asyncHandler(async (req, res) => {
 })
 
 export const listStores = asyncHandler(async (req, res) => {
-  const data = await adminService.listStores()
-  return apiResponse(res, 200, "OK", data)
+  const { rows, pagination } = await adminService.listStores(req.query)
+  if (pagination) return res.status(200).json({ success: true, message: "OK", data: rows, pagination })
+  return apiResponse(res, 200, "OK", rows)
 })
 
 export const getStore = asyncHandler(async (req, res) => {

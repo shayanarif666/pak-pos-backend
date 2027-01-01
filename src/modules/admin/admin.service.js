@@ -23,6 +23,8 @@ import { publicPlan } from "../plans/plan.service.js"
 import { issueLicense, publicLicense } from "../stores/license.service.js"
 import { createBilling, publicBilling } from "../billings/billing.service.js"
 import { hashPassword } from "../../shared/utils/hash.util.js"
+import { likeText } from "../../shared/utils/like.util.js"
+import { pageOf } from "../pos/posHistory.service.js"
 import { ensureUniqueSlug } from "../../shared/utils/slugify.js"
 import { ensureSequenceAtLeast, nextUserNumber } from "../../shared/utils/counter.util.js"
 import { issueUserSession } from "../auth/auth.service.js"
@@ -317,8 +319,23 @@ export async function registerStore(input, superadmin) {
   })
 }
 
-export async function listStores() {
+/**
+ * Every store, newest first. With page (and limit, 1-200, default 20) one page of them: { rows, pagination }.
+ * q: a text in the name, owner, email or phone, or the store number; ids: only these stores (UUIDs).
+ */
+export async function listStores(query = {}) {
+  const text = String(query.q ?? "").trim()
+  const like = { [Op.like]: `%${likeText(text)}%` }
+  const ids = String(query.ids ?? "").split(",").filter(Boolean)
+  const where = {
+    ...(text ? { [Op.or]: [...["name", "owner_name", "contact_email", "contact_phone"].map((column) => ({ [column]: like })), ...(/^\d{1,9}$/.test(text) ? [{ store_id_int: Number(text) }] : [])] } : {}),
+    ...(ids.length ? { id: { [Op.in]: ids } } : {}),
+  }
+  const paged = query.page !== undefined
+  const { page, limit, offset } = pageOf(query)
   const rows = await Store.findAll({
+    where,
+    ...(paged ? { limit, offset } : {}),
     include: [
       { model: Plan, attributes: ["id", "code", "name", "price_pkr"] },
       {
@@ -328,10 +345,11 @@ export async function listStores() {
         order: [["created_at", "DESC"]],
       },
     ],
-    order: [["created_at", "DESC"]],
+    // The id settles stores made at the same moment, so no page repeats or misses one.
+    order: [["created_at", "DESC"], ["id", "ASC"]],
   })
 
-  return rows.map((store) => ({
+  const list = rows.map((store) => ({
     ...publicStore(store),
     plan: store.Plan
       ? {
@@ -350,6 +368,9 @@ export async function listStores() {
         }
       : null,
   }))
+  if (!paged) return { rows: list, pagination: null }
+  const total = await Store.count({ where })
+  return { rows: list, pagination: { page, limit, total, total_pages: Math.max(1, Math.ceil(total / limit)) } }
 }
 
 export async function getStore(id) {
