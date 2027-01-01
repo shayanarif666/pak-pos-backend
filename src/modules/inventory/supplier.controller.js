@@ -9,6 +9,7 @@ import * as supplierService from "./supplier.service.js"
 import { posSupplier } from "../pos/posResponses.js"
 import * as posHistory from "../pos/posHistory.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 export const list = asyncHandler(async (req, res) => {
   if (posShape(req)) return posHistory.sendPage(res, await posHistory.suppliers(req))
@@ -54,7 +55,7 @@ export const patch = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Supplier updated", data)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("supplier", async (req, res) => {
   const data = await supplierService.deleteSupplier(req.storeId, req.params.id, req.user)
   return apiResponse(res, 200, "Supplier deleted", data)
 })

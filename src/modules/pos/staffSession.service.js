@@ -3,6 +3,7 @@ import { StaffSession } from "./staffSession.model.js"
 import { Location } from "../locations/location.model.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
+import { actingUserId } from "../../realtime/requestContext.js"
 import { nextStaffSessionNumber } from "../../shared/utils/counter.util.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -222,7 +223,7 @@ export async function deleteStaffSession(actor, ref) {
     store_id_int: row.store_id_int,
     location_id: row.location_id,
     location_id_int: row.location_id_int,
-    user_id: actor.id,
+    user_id: actingUserId(actor),
     channel: "web",
     note: `session #${row.session_number} deleted (soft)`,
   })

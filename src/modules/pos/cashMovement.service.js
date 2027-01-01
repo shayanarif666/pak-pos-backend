@@ -16,6 +16,7 @@ import { applySessionCash, findSaleSession } from "./registerSession.service.js"
 import { Refs } from "./posResponses.js"
 import { nextCashMovementNumber } from "../../shared/utils/counter.util.js"
 import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
+import { actingUserId } from "../../realtime/requestContext.js"
 import { moneyText } from "../stores/currency.service.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
@@ -168,7 +169,7 @@ function audit(actor, row, action, note, changed = {}) {
     store_id_int: row.store_id_int,
     location_id: row.location_id,
     location_id_int: row.location_id_int,
-    user_id: actor.id,
+    user_id: action === "delete" ? actingUserId(actor) : actor.id,
     channel: "web",
     note,
     ...changed,

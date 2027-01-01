@@ -10,6 +10,7 @@ import * as service from "./orderDiscount.service.js"
 import { posBundles, posOrderDiscount } from "./discountResponses.js"
 import { listBundles } from "./bundleDiscount.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 const isPos = (req) => posShape(req)
 
@@ -63,7 +64,7 @@ export const patch = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Discount updated", isPos(req) ? posOrderDiscount(view) : view)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("order_discount", async (req, res) => {
   const view = await service.deleteOrderDiscount(req.storeId, await idOf(req))
   return apiResponse(res, 200, "Discount deleted", isPos(req) ? { ...posOrderDiscount(view), deleted_at: view.deleted_at } : view)
 })

@@ -10,6 +10,7 @@ import * as customerService from "./customer.service.js"
 import { posCustomer } from "../pos/posResponses.js"
 import * as posHistory from "../pos/posHistory.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 export const list = asyncHandler(async (req, res) => {
   if (posShape(req)) return posHistory.sendPage(res, await posHistory.customers(req))
@@ -92,7 +93,7 @@ export const patchBulk = asyncHandler(async (req, res) => {
 })
 
 /** DELETE /customers/:id (customer number or UUID) — soft delete. */
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("customer", async (req, res) => {
   const data = await customerService.deleteCustomer(req.storeId, req.params.id)
   return apiResponse(res, 200, "Customer deleted", data)
 })

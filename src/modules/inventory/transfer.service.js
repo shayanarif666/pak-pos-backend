@@ -14,6 +14,7 @@ import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { Product } from "../catalog/product.model.js"
 import { moveSplit, packSizeOf, splitStock } from "../../shared/utils/packSplit.util.js"
 import { nextStockTransferNumber } from "../../shared/utils/counter.util.js"
+import { keepForRestore } from "../trash/trashContext.js"
 
 /*
  * A stock transfer is one shipment from one location to one or more destinations, each getting its
@@ -140,7 +141,18 @@ export async function getTransferView(storeId, id) {
  * The product a line moves: product_id (number or UUID), and for a product with variants the
  * variant_id (its number inside the product, or UUID) — the variant is what is stocked.
  */
-async function productOf(storeId, ref, variantRef = null) {
+async function productOf(storeId, ref, variantRef = null, { deleted = false } = {}) {
+  if (deleted) {
+    // Stock already on the way still arrives after its product was deleted.
+    const where = { store_id: storeId, parent_product_id: null, ...(/^\d+$/.test(String(ref)) ? { product_number: Number(ref) } : { id: ref }) }
+    const gone = await Product.findOne({ where: { ...where, deleted_at: { [Op.ne]: null } } })
+    if (gone) {
+      if (!variantRef) return gone
+      const variantWhere = /^\d+$/.test(String(variantRef)) ? { variant_number: Number(variantRef) } : { id: variantRef }
+      const variant = await Product.findOne({ where: { parent_product_id: gone.id, ...variantWhere } })
+      if (variant) return variant
+    }
+  }
   const product = /^\d+$/.test(String(ref)) ? await getProductByNumber(storeId, Number(ref)) : await getProduct(storeId, ref)
   if (!variantRef) {
     if (product.has_variants) throw new AppError(`${product.title} has variants: send variant_id`, 400)
@@ -374,14 +386,37 @@ export async function deleteTransfer(storeId, id) {
   const view = publicTransfer(row)
   // What is still on the way goes back to the source.
   const ctx = await sourceContext(storeId, row, null)
+  // The lines a restore takes off the source again.
+  keepForRestore({ sent: (row.items || []).filter((item) => OPEN.includes(item.status) && item.stock_out_at).map((item) => item.id) })
   await sequelize.transaction(async (transaction) => {
     for (const item of row.items || []) {
       if (OPEN.includes(item.status)) await returnToSource(ctx, item, "deleted", transaction)
     }
+    await row.destroy({ transaction })
   })
-  await row.destroy()
   const deleted = await StockTransfer.findOne({ where: { id: row.id }, paranoid: false, attributes: ["deleted_at"] })
   return { view, deleted_at: deleted?.deleted_at || new Date() }
+}
+
+/** What a deleted transfer takes off its source again when it is restored: [{ line, title, qty, have }]. */
+export async function restoreNeeds(row, saved, transaction) {
+  // Deleted before the lines were kept: every line still on the way.
+  const ids = Array.isArray(saved.sent) ? new Set(saved.sent) : null
+  const items = await StockTransferItem.findAll({ where: { transfer_id: row.id }, order: [["item_number", "ASC"]], transaction })
+  const needs = []
+  for (const line of items.filter((item) => (ids ? ids.has(item.id) : OPEN.includes(item.status)))) {
+    const product = await Product.findByPk(line.product_id, { transaction })
+    needs.push({ line, title: product?.title || "A product", gone: !product || Boolean(product.deleted_at), qty: Number(line.qty), have: await available(row.from_location_id, line.product_id, transaction) })
+  }
+  return needs
+}
+
+/** Recently Deleted: a deleted transfer is on the way again, so its stock leaves the source again. */
+export async function restoreTransfer(row, needs, actor, transaction) {
+  row.setDataValue("deleted_at", null)
+  await row.save({ transaction })
+  const ctx = await sourceContext(row.store_id, row, actor)
+  for (const { line } of needs) await takeFromSource(ctx, line, transaction)
 }
 
 /** The lines a request acts on: a destination's (or all), optionally only some products. */
@@ -397,7 +432,7 @@ async function pickLines(storeId, row, { to_location_id, products }, actor) {
   if (products?.length) {
     const wanted = []
     for (const entry of products) {
-      const product = await productOf(storeId, entry.product_id, entry.variant_id)
+      const product = await productOf(storeId, entry.product_id, entry.variant_id, { deleted: true })
       const line = lines.find((item) => item.product_id === product.id)
       if (!line) throw new NotFoundError(`${product.title} is not on the way${toId ? " to this location" : ""}`)
       wanted.push({ line, entry })

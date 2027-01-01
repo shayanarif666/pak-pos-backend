@@ -1109,7 +1109,7 @@ export async function changePaymentMethod(actor, id, method) {
   // A tax charged on this sale that has another rate for the new method.
   const charged_ids = (order.OrderItems || []).flatMap((item) => savedTaxes(item.line_taxes)).filter((tax) => tax.level === "store" && tax.id != null).map((tax) => Number(tax.id))
   if (charged_ids.length) {
-    const taxes = await StoreTax.findAll({ where: { store_id: order.store_id, tax_number: [...new Set(charged_ids)] } })
+    const taxes = await StoreTax.findAll({ where: { store_id: order.store_id, tax_number: [...new Set(charged_ids)] }, paranoid: false })
     const differs = taxes.find((tax) => taxValueFor(tax, payment.method) !== taxValueFor(tax, method))
     if (differs) {
       throw new ConflictError(

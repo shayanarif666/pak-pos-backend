@@ -9,6 +9,7 @@ import { parseCreateBulk, parsePatchBulk } from "./bulkDiscount.validation.js"
 import * as service from "./bulkDiscount.service.js"
 import { posBulks, sendList } from "./discountResponses.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 const isPos = (req) => posShape(req)
 const posOne = async (view) => (await posBulks([view]))[0]
@@ -58,7 +59,7 @@ export const patch = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Bulk discount updated", isPos(req) ? await posOne(view) : view)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("bulk_discount", async (req, res) => {
   const view = await service.deleteBulk(req.storeId, await idOf(req))
   return apiResponse(res, 200, "Bulk discount deleted", isPos(req) ? { ...(await posOne(view)), deleted_at: view.deleted_at } : view)
 })

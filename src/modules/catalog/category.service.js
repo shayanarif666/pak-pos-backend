@@ -1,4 +1,4 @@
-import { ForeignKeyConstraintError, Op, UniqueConstraintError } from "sequelize"
+import { Op, UniqueConstraintError } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { Category } from "./category.model.js"
 import { CategoryLocation } from "./catalogLocation.model.js"
@@ -19,6 +19,7 @@ import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { parseCatalogVisibility, publicVisibility } from "../../db/channelVisibility.js"
+import { keepForRestore } from "../trash/trashContext.js"
 
 export const CATEGORY_LOCATIONS_INCLUDE = {
   model: CategoryLocation,
@@ -115,7 +116,7 @@ export async function createCategory(store, input, actor = null) {
   // Creating the same category again is allowed: the slug gets a -2, -3... suffix instead of a
   // 409, so storefront lookups by slug stay unambiguous.
   const slug = await ensureUniqueSlug(fields.slug || fields.name, async (candidate) =>
-    Boolean(await Category.findOne({ where: { store_id: store.id, slug: candidate } }))
+    Boolean(await Category.findOne({ where: { store_id: store.id, slug: candidate }, paranoid: false }))
   )
   if (!slug) throw new AppError("slug is required", 400)
 
@@ -176,6 +177,7 @@ export async function updateCategory(storeId, id, input, actor = null) {
         Boolean(
           await Category.findOne({
             where: { store_id: storeId, slug: candidate, id: { [Op.ne]: category.id } },
+            paranoid: false,
           })
         )
     )
@@ -248,21 +250,20 @@ export async function updateCategoryLocations(storeId, refs, { location_scope, l
   return updated.map(publicCategory)
 }
 
+/** Soft delete. Its sub-categories stay, without a parent (a restore puts them back under it). */
 export async function deleteCategory(storeId, id) {
   const category = await getCategory(storeId, id)
-  const productCount = await Product.count({ where: { category_id: category.id } })
+  const productCount = await Product.count({ where: { category_id: category.id, deleted_at: null } })
   if (productCount > 0) {
     throw new ConflictError("Cannot delete category while products still reference it")
   }
-
-  try {
-    await category.destroy()
-  } catch (err) {
-    if (err instanceof ForeignKeyConstraintError) {
-      throw new ConflictError("Cannot delete category while products still reference it")
-    }
-    throw err
-  }
+  const children = await Category.findAll({ where: { store_id: storeId, parent_category_id: category.id }, attributes: ["id"], paranoid: false })
+  const ids = children.map((row) => row.id)
+  keepForRestore({ children: ids })
+  await sequelize.transaction(async (transaction) => {
+    if (ids.length) await Category.update({ parent_category_id: null }, { where: { id: { [Op.in]: ids } }, paranoid: false, transaction })
+    await category.destroy({ transaction })
+  })
 }
 
 export async function listPublicCategories(slug) {

@@ -26,6 +26,7 @@ import { listStockRows, stockTotals } from "./stockList.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
 import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { searchProducts } from "./productSearch.service.js"
+import { softDelete } from "../trash/softDelete.js"
 
 export const list = asyncHandler(async (req, res) => {
   if (posShape(req)) return posHistory.sendPage(res, await posHistory.products(req))
@@ -142,9 +143,9 @@ export const patch = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Product updated", product)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("product", async (req, res) => {
   const product = await productService.deleteProduct(req.storeId, req.params.id)
-  return apiResponse(res, 200, "Product disabled", product)
+  return apiResponse(res, 200, "Product deleted", product)
 })
 
 // ---- Product image (one per product): upload, read, remove ----
@@ -182,10 +183,15 @@ export const uploadVariantImage = asyncHandler(async (req, res) => {
 })
 
 /** DELETE /products/:id/variants/:variantId — soft delete of one variant (history stays). */
-export const removeVariant = asyncHandler(async (req, res) => {
-  const product = await productService.deleteVariant(req.storeId, req.params.id, req.params.variantId)
-  return apiResponse(res, 200, "Variant deleted", product)
-})
+export const removeVariant = softDelete(
+  "variant",
+  async (req, res) => {
+    const product = await productService.deleteVariant(req.storeId, req.params.id, req.params.variantId)
+    return apiResponse(res, 200, "Variant deleted", product)
+  },
+  // The reply is the product, which is not deleted.
+  { withDate: false }
+)
 
 export const removeVariantImage = asyncHandler(async (req, res) => {
   const data = await productService.setVariantImage(req.storeId, req.params.id, req.params.variantId, null)

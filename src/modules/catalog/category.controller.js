@@ -21,6 +21,7 @@ import { getCategoryDetail } from "./product.service.js"
 import * as posHistory from "../pos/posHistory.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
 import { catalogActor, staffRefFrom } from "../../shared/utils/staff.util.js"
+import { softDelete } from "../trash/softDelete.js"
 
 export const list = asyncHandler(async (req, res) => {
   if (posShape(req)) return posHistory.sendPage(res, await posHistory.categories(req))
@@ -84,7 +85,7 @@ export const patchLocations = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Category Locations Updated", data)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("category", async (req, res) => {
   await categoryService.deleteCategory(req.storeId, req.params.id)
   return apiResponse(res, 200, "Category deleted", null)
 })

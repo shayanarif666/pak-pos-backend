@@ -6,6 +6,7 @@ import * as posHistory from "./posHistory.service.js"
 import { StaffSession } from "./staffSession.model.js"
 import { bulkUpdateResponse, runBulkUpdate } from "../../shared/utils/bulkUpdate.util.js"
 import { extractBulkItems, posBulkResponse, runBulk } from "../../shared/utils/bulk.util.js"
+import { softDelete } from "../trash/softDelete.js"
 
 // The POS sends the staff member as id (their user number); staff_id / staffId also work.
 const STAFF_KEYS = ["staff_id", "staffId", "id"]
@@ -84,7 +85,7 @@ export const patchOne = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Staff Session Updated", data)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("staff_session", async (req, res) => {
   const data = await staffSessionService.deleteStaffSession(actorFromReq(req), req.params.id)
   return apiResponse(res, 200, "Staff Session Deleted", data)
 })

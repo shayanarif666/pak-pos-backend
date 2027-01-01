@@ -18,6 +18,8 @@ import { AppError } from "../../shared/errors/AppError.js"
 import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { ConflictError } from "../../shared/errors/ConflictError.js"
 import { assertPinAvailable, PIN_TAKEN_MESSAGE } from "../auth/pin.util.js"
+import { Product } from "../catalog/product.model.js"
+import { keepForRestore } from "../trash/trashContext.js"
 
 function publicManager(user, { includePin = false } = {}) {
   if (!user) return null
@@ -462,7 +464,13 @@ export async function deleteLocation(storeId, locationId) {
   if (location.is_default) {
     throw new ConflictError(`${location.name} is the default location: make another location the default first`)
   }
-  const held = Number((await ProductStock.sum("qty", { where: { location_id: location.id, deleted_at: null } })) || 0)
+  // Not the stock of a deleted product: nobody can see or move that.
+  const stocks = await ProductStock.findAll({
+    where: { location_id: location.id, deleted_at: null, qty: { [Op.ne]: 0 } },
+    attributes: ["qty"],
+    include: [{ model: Product, attributes: [], where: { deleted_at: null } }],
+  })
+  const held = stocks.reduce((sum, row) => sum + Number(row.qty), 0)
   if (held > 0) {
     throw new ConflictError(`${location.name} still holds ${held} units of stock: transfer it to another location (or set it to 0) first`)
   }
@@ -477,6 +485,11 @@ export async function deleteLocation(storeId, locationId) {
     throw new ConflictError(`A stock transfer to or from ${location.name} is still on the way: complete or cancel it first`)
   }
   const now = new Date()
+  const team = await User.findAll({
+    where: { store_id: storeId, location_id: location.id, role: { [Op.in]: ["manager", "cashier"] }, is_active: true, deleted_at: null },
+    attributes: ["id"],
+  })
+  keepForRestore({ staff: team.map((row) => row.id) })
   await sequelize.transaction(async (transaction) => {
     await location.update({ deleted_at: now, is_active: false }, { transaction })
     // Its staff can no longer work there: switched off, and their tokens stop working.

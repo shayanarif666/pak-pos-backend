@@ -703,7 +703,7 @@ async function loadOrders(actor, query) {
     include: [
       {
         model: OrderItem,
-        include: [{ model: Product, include: [{ model: Category }] }],
+        include: [{ model: Product, include: [{ model: Category, paranoid: false }] }],
       },
       { model: Payment },
       { model: OrderRefund },
@@ -854,6 +854,8 @@ async function inventoryReport(actor, query, scope, extra = {}) {
       {
         model: Product,
         attributes: ["id", "title", "sku", "unit", "is_pack_product", "pack_size", "sell_loose", "is_weight_based", "low_stock_threshold", "low_stock_unit", "product_number", "variant_number", "variant_name", "parent_product_id"],
+        // A deleted product's stock is no stock the store holds (it stays in the database).
+        where: { deleted_at: null },
         include: [{ model: Category, attributes: ["id", "name"] }],
       },
       { model: Location, attributes: ["id", "name", "location_id_int"] },

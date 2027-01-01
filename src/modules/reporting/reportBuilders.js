@@ -171,7 +171,7 @@ export function refundsCancelledSection(orders, f) {
  */
 export async function taxReport(storeId, completed, f) {
   const [storeTaxes, surchargeRules] = await Promise.all([
-    StoreTax.findAll({ where: { store_id: storeId }, attributes: ["name", "type"] }),
+    StoreTax.findAll({ where: { store_id: storeId }, attributes: ["name", "type"], paranoid: false }),
     PaymentSurcharge.findAll({ where: { store_id: storeId }, attributes: ["method", "type", "charges"] }),
   ])
   const storeType = new Map(storeTaxes.map((tax) => [String(tax.name).toLowerCase(), tax.type]))

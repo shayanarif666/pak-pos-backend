@@ -16,6 +16,7 @@ import { NotFoundError } from "../../shared/errors/NotFoundError.js"
 import { bulkLocation } from "../../shared/utils/location.util.js"
 import * as posHistory from "../pos/posHistory.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 /** The movement fields with the staff member acting and the supplier as a UUID. */
 async function prepare(req, base, { staff_ref, supplier_ref, ...fields }, fallbackStaff = null) {
@@ -155,7 +156,7 @@ export const patchBulk = asyncHandler(async (req, res) => {
 })
 
 /** DELETE /stock-movements/:id — soft delete; its qty is taken back off the stock. */
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("stock_movement", async (req, res) => {
   const result = await stockService.deleteMovement(movementActor(req), req.params.id)
   const [data] = await stockEditRows([result])
   return apiResponse(res, 200, "Stock Movement Deleted", data)

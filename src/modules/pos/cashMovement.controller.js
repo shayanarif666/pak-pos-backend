@@ -8,6 +8,7 @@ import { parseCreateCashMovement, parsePatchCashMovement } from "./cashMovement.
 import * as cashService from "./cashMovement.service.js"
 import * as posHistory from "./posHistory.service.js"
 import { cashHistory } from "./cashHistory.service.js"
+import { softDelete } from "../trash/softDelete.js"
 
 /** GET /cash-movements — a page of movements, with the summary of every matching one. */
 export const list = asyncHandler(async (req, res) => {
@@ -64,6 +65,6 @@ export const patchOne = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Cash Movement Updated", await cashService.updateCashMovement(req.user, req.params.id, parsePatchCashMovement(req.body)))
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("cash_movement", async (req, res) => {
   return apiResponse(res, 200, "Cash Movement Deleted", await cashService.deleteCashMovement(req.user, req.params.id))
 })

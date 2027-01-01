@@ -40,6 +40,7 @@ import { ownDiscountOf } from "./variantDiscount.js"
 import { freeBarcode } from "../../shared/utils/barcode.util.js"
 import { publish } from "../../realtime/publish.js"
 import { storeTaxMatcher } from "../taxes/tax.service.js"
+import { keepForRestore } from "../trash/trashContext.js"
 import {
   BRANCH_ROLES,
   locationScopeView,
@@ -553,7 +554,11 @@ async function assertUnique(storeId, field, value, excludeId, excludeIds = []) {
   })
   if (existing) {
     const label = field === "sku" ? "SKU" : field
-    throw new ConflictError(`Product ${label} already exists`)
+    throw new ConflictError(
+      existing.deleted_at
+        ? `Product ${label} ${value} belongs to the deleted product ${existing.title}: restore it from Recently Deleted, or use another ${label}`
+        : `Product ${label} already exists`
+    )
   }
 }
 
@@ -591,7 +596,7 @@ export async function getProduct(storeId, id) {
 // UUID.
 export async function getProductByNumber(storeId, productNumber) {
   const product = await Product.findOne({
-    where: { product_number: productNumber, store_id: storeId },
+    where: { product_number: productNumber, store_id: storeId, deleted_at: null },
     include: [categoryInclude, PRODUCT_LOCATIONS_INCLUDE, VARIANTS_INCLUDE],
   })
   if (!product) throw new NotFoundError("Product not found")
@@ -662,7 +667,7 @@ async function attachStocks(products, actor, locationId) {
 }
 
 export async function listProducts(actor, query = {}, { parentsOnly = false, numbers = null } = {}) {
-  const where = { store_id: actor.store_id }
+  const where = { store_id: actor.store_id, deleted_at: null }
   if (parentsOnly) where.parent_product_id = null
   // numbers: only these products (their product numbers; ?ids= of the POS list).
   if (numbers) where.product_number = { [Op.in]: numbers }
@@ -1365,15 +1370,29 @@ export async function deleteVariant(storeId, productRef, variantRef) {
   return publicProduct(await getProduct(storeId, product.id))
 }
 
+/**
+ * DELETE /products/:id — soft delete of a product with its variants: it leaves every list and the POS. Its
+ * stock, movements and sales stay, and a sale a till made offline before the delete is still saved.
+ */
 export async function deleteProduct(storeId, id) {
   // id: the product number (e.g. 1) or the UUID.
   const product = await getProductByRef(storeId, id)
-  await product.update({ is_active: false, is_published: false, is_pos_visible: false })
-  if (product.has_variants) {
-    await Product.update({ is_active: false }, { where: { store_id: storeId, parent_product_id: product.id, deleted_at: null } })
-  }
+  const variants = await Product.findAll({
+    where: { store_id: storeId, parent_product_id: product.id, deleted_at: null },
+    attributes: ["id", "is_active", "is_published", "is_pos_visible"],
+  })
+  // A variant deleted on its own before is not in this list, so a restore does not bring it back.
+  keepForRestore({ variants: variants.map((row) => row.get({ plain: true })) })
+  const off = { is_active: false, is_published: false, is_pos_visible: false }
+  await sequelize.transaction(async (transaction) => {
+    await product.update({ ...off, deleted_at: new Date() }, { transaction })
+    if (variants.length) {
+      await Product.update({ ...off, deleted_at: product.deleted_at }, { where: { id: { [Op.in]: variants.map((row) => row.id) } }, transaction })
+    }
+  })
   await publish({ storeId, type: "products.changed", action: "deleted", productIds: [product.id] })
-  return publicProduct(await getProduct(storeId, product.id))
+  for (const variant of product.variants || []) variant.set("is_active", false)
+  return publicProduct(product)
 }
 
 export async function listWeightProducts(storeId) {
@@ -1523,6 +1542,7 @@ export async function listPublicProducts(slug, { categoryId } = {}) {
   const store = await requireLiveStore(slug)
   const where = {
     store_id: store.id,
+    deleted_at: null,
     is_published: true,
     is_web_visible: true,
     is_active: true,
@@ -1543,6 +1563,7 @@ export async function getPublicProduct(slug, id) {
     where: {
       id,
       store_id: store.id,
+      deleted_at: null,
       is_published: true,
       is_web_visible: true,
       is_active: true,

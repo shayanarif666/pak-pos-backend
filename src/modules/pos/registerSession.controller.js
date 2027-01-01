@@ -8,6 +8,7 @@ import { extractBulkItems, posBulkResponse, runBulk } from "../../shared/utils/b
 import { bulkUpdateResponse, runBulkUpdate } from "../../shared/utils/bulkUpdate.util.js"
 import { RegisterSession } from "./registerSession.model.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 function actorFromReq(req) {
   const user = req.user
@@ -96,7 +97,7 @@ export const patchOne = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Batch Updated", data)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("batch", async (req, res) => {
   const data = await sessionService.deleteBatch(actorFromReq(req), req.params.id)
   return apiResponse(res, 200, "Batch Deleted", data)
 })

@@ -11,6 +11,7 @@ import { StockTransfer } from "./stockTransfer.model.js"
 import { AppError } from "../../shared/errors/AppError.js"
 import { bulkUpdateResponse, runBulkUpdate, uuidOfNumber } from "../../shared/utils/bulkUpdate.util.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 // Every change moves stock rows other requests may hold: it is tried again when MySQL reports a deadlock.
 const retried = (fn) => (...args) => retryOnDeadlock(() => fn(...args))
@@ -123,7 +124,7 @@ export const patchBulk = asyncHandler(async (req, res) => {
 })
 
 /** DELETE /stock-transfers/:id (transfer number) — soft delete of a transfer not received yet. */
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("stock_transfer", async (req, res) => {
   const uuid = await uuidOfNumber(StockTransfer, "transfer_number", req.storeId, req.params.id, "Transfer")
   const { view, deleted_at } = await transferService.deleteTransfer(req.storeId, uuid)
   const [data] = await posTransfers([view])

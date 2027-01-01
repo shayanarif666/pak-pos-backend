@@ -6,6 +6,7 @@ import { getLocation } from "../locations/location.service.js"
 import { getStoreForManager } from "../stores/store.service.js"
 import { money } from "../commerce/pricing.service.js"
 import { changesOf, writeAudit } from "../../shared/utils/audit.util.js"
+import { actingUserId } from "../../realtime/requestContext.js"
 import { StaffSession } from "./staffSession.model.js"
 import { nextSessionNumber } from "../../shared/utils/counter.util.js"
 import { resolveStaff } from "../../shared/utils/staff.util.js"
@@ -534,7 +535,7 @@ export async function deleteBatch(actor, ref) {
     store_id_int: row.store_id_int,
     location_id: row.location_id,
     location_id_int: row.location_id_int,
-    user_id: actor.id,
+    user_id: actingUserId(actor),
     channel: "web",
     note: `batch #${row.session_number} deleted (soft)`,
   })

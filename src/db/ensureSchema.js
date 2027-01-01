@@ -65,6 +65,7 @@ import * as customerPayments from "./migrations/20261229150000-customer-payments
 import * as taxMethodValues from "./migrations/20261230120000-tax-method-values.js"
 import * as auditLoginFailed from "./migrations/20261230130000-audit-login-failed.js"
 import * as traceFields from "./migrations/20261231120000-trace-fields.js"
+import * as deletedItems from "./migrations/20270101120000-deleted-items.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -196,6 +197,8 @@ const REQUIRED = [
   auditLoginFailed,
   // Which till and person made a change: orders / audit_logs.device_uid, register_sessions.closed_by, payments.client_local_id.
   traceFields,
+  // Recently Deleted: deleted_items, and the soft delete of categories and store taxes.
+  deletedItems,
 ]
 
 export async function ensureSchema() {

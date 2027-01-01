@@ -56,6 +56,7 @@ import "../modules/sync/localId.model.js"
 import { Counter } from "../shared/utils/counter.model.js"
 import { registerModelEvents } from "../realtime/modelEvents.js"
 import { registerAuditHooks } from "../modules/audit/auditHooks.js"
+import { registerTrashHooks } from "../modules/trash/trashHooks.js"
 
 let associated = false
 
@@ -282,6 +283,8 @@ export function registerModels() {
   registerModelEvents()
   // Audit logs of every write that has no writeAudit() of its own.
   registerAuditHooks()
+  // Recently Deleted: a line for every delete.
+  registerTrashHooks()
 }
 
 export {

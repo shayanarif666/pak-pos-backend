@@ -30,6 +30,7 @@ import { ForbiddenError } from "../../shared/errors/ForbiddenError.js"
 import { failedRow } from "../../shared/utils/errorText.util.js"
 import { toItemQty } from "../../shared/utils/stockUnit.util.js"
 import { moveSplit, splitStock, stockInUnits } from "../../shared/utils/packSplit.util.js"
+import { keepForRestore } from "../trash/trashContext.js"
 
 const movementInclude = [
   { model: Store, attributes: ["id", "name"] },
@@ -397,11 +398,27 @@ function looseOfShift(row, diff) {
   return loose === Number(row.qty) ? diff : undefined
 }
 
+/** The least stock there was right after this movement or a later one (null = not known). */
+export async function lowestSince(row, transaction) {
+  const lowest = await StockMovement.min("qty_after", {
+    where: {
+      store_id: row.store_id,
+      location_id: row.location_id,
+      product_id: row.product_id,
+      movement_number: { [Op.gte]: row.movement_number },
+      qty_after: { [Op.ne]: null },
+    },
+    transaction,
+  })
+  return lowest == null ? null : Number(lowest)
+}
+
 /**
  * Moves the stock at the movement's product + location by diff, and shifts "stock after" of
- * every later movement there by the same amount (so the history still adds up).
+ * every later movement there by the same amount (so the history still adds up). loose: how much of diff
+ * is loose units (left out = worked out from the movement).
  */
-async function shiftStock(row, diff, transaction) {
+async function shiftStock(row, diff, transaction, loose) {
   const stock = await ProductStock.findOne({
     where: { location_id: row.location_id, product_id: row.product_id },
     transaction,
@@ -417,16 +434,7 @@ async function shiftStock(row, diff, transaction) {
   }
   // Nor at any point since this movement (stock after of this one and the later ones).
   if (diff < 0) {
-    const lowest = await StockMovement.min("qty_after", {
-      where: {
-        store_id: row.store_id,
-        location_id: row.location_id,
-        product_id: row.product_id,
-        movement_number: { [Op.gte]: row.movement_number },
-        qty_after: { [Op.ne]: null },
-      },
-      transaction,
-    })
+    const lowest = await lowestSince(row, transaction)
     if (lowest != null && Number(lowest) + diff < 0) {
       throw new AppError(
         `Stock cannot go below 0: after this movement it dropped to ${Number(lowest)}, and this change takes away ${Math.abs(diff)} more`,
@@ -435,7 +443,7 @@ async function shiftStock(row, diff, transaction) {
     }
   }
   // The lots move too: back into / out of the movement's own lot(s) first, then FEFO.
-  const looseDelta = looseOfShift(row, diff)
+  const looseDelta = loose ?? looseOfShift(row, diff)
   if (diff !== 0) {
     const moved = await shiftLots(row, diff, transaction)
     if (diff > 0 && current < 0) await coverShortage(moved, Math.min(diff, -current), transaction)
@@ -515,9 +523,33 @@ export async function deleteMovement(actor, ref) {
   return sequelize.transaction(async (transaction) => {
     const row = await findMovement(actor, ref, transaction)
     assertEditable(row, "deleted")
+    keepForRestore({ lots: movementLots(row) })
     const stock = await shiftStock(row, -Number(row.qty), transaction)
     await row.destroy({ transaction })
     await publish({ storeId: row.store_id, type: "stock.changed", locationId: row.location_id, productIds: [row.product_id] }, { transaction })
     return { movementId: row.id, stockId: stock?.id || null }
   })
+}
+
+/**
+ * Recently Deleted: a deleted movement counts again. Its qty goes back on the stock (into the lots it moved)
+ * or is taken off again; refused when that would take the stock below 0. saved: { lots } kept on the delete.
+ */
+export async function restoreMovement(row, saved, transaction) {
+  const qty = Number(row.qty)
+  const before = Array.isArray(saved.lots) ? saved.lots : []
+  const known = before.length > 0 && before.every((lot) => lot.loose != null)
+  const loose = known ? looseOfMovement(before) : undefined
+  // The lots to go back to; counted from 0, so the movement ends up with what really moved now.
+  row.lots = before.map((lot) => ({ ...lot, qty: qty > 0 ? lot.qty : 0, loose: known ? 0 : lot.loose }))
+  await shiftStock(row, qty, transaction, loose)
+  const had = new Map(before.map((lot) => [lot.lot_id, qty > 0 ? Number(lot.qty) : 0]))
+  const lots = movementLots(row)
+    .map((lot) => ({ ...lot, qty: Math.round((Number(lot.qty) - (had.get(lot.lot_id) || 0)) * 10000) / 10000 }))
+    .filter((lot) => lot.qty !== 0)
+    .map((lot, index) => (known ? { ...lot, loose: index ? 0 : loose } : lot))
+  row.setDataValue("deleted_at", null)
+  row.set({ lots: lots.length ? lots : null, lot_id: lots[0]?.lot_id || null })
+  await row.save({ transaction })
+  await publish({ storeId: row.store_id, type: "stock.changed", locationId: row.location_id, productIds: [row.product_id] }, { transaction })
 }

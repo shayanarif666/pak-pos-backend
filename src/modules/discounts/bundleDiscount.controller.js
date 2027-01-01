@@ -9,6 +9,7 @@ import { parseCreateBundle, parsePatchBundle } from "./bundleDiscount.validation
 import * as service from "./bundleDiscount.service.js"
 import { posBundles, sendList } from "./discountResponses.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 const isPos = (req) => posShape(req)
 const posOne = async (view) => (await posBundles([view]))[0]
@@ -58,7 +59,7 @@ export const patch = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "Bundle discount updated", isPos(req) ? await posOne(view) : view)
 })
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("bundle_discount", async (req, res) => {
   const view = await service.deleteBundle(req.storeId, await idOf(req))
   return apiResponse(res, 200, "Bundle discount deleted", isPos(req) ? { ...(await posOne(view)), deleted_at: view.deleted_at } : view)
 })

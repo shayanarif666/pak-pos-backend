@@ -151,6 +151,8 @@ const RULES = [
   ["*", /^\/reviews(\/|$)/, NONE],
   ["POST", /^\/approval-requests$/, only("approval_requests")],
   ["*", /^\/approval(s|-requests)(\/|$)/, NONE],
+  // A restore writes its own entry.
+  ["*", /^\/deleted-items(\/|$)/, NONE],
   // Registering a store makes its location, admin, license and settings too: one entry.
   ["POST", /^\/admin\/stores$/, only("stores")],
   ["*", /^\/admin\/(data|stores\/[^/]+\/data)(\/|$)/, NONE],

@@ -27,10 +27,14 @@ export const Category = sequelize.define(
     // "all" = sold at every location; "selected" = only at the locations in category_locations.
     location_scope: { type: DataTypes.ENUM(...SUPPLIER_LOCATION_SCOPE), allowNull: false, defaultValue: "all" },
     ...catalogChannelVisibilityFields(),
+    deleted_at: { type: DataTypes.DATE, allowNull: true },
   },
   {
     ...modelOptions,
     tableName: "categories",
+    // Soft delete: destroy() sets deleted_at and every query leaves the row out (reports of old sales read it with paranoid: false).
+    paranoid: true,
+    deletedAt: "deleted_at",
     indexes: [
       { unique: true, fields: ["store_id", "slug"] },
       { unique: true, fields: ["store_id", "category_number"] },

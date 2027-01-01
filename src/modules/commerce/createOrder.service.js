@@ -492,7 +492,7 @@ export async function createOrder(actor, input) {
     const products = productIds.length
       ? await Product.findAll({
           where: { id: productIds, store_id: store.id },
-          include: [Category],
+          include: [{ model: Category, paranoid: false }],
           transaction,
         })
       : []

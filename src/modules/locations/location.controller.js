@@ -7,6 +7,7 @@ import { Location } from "./location.model.js"
 import { parsePatchLocation } from "./location.validation.js"
 import { bulkUpdateResponse, runBulkUpdate, uuidOfNumber } from "../../shared/utils/bulkUpdate.util.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 /** A branch as the POS reads it; users (managers and cashiers, the PIN only for a store admin) when the role may see them. */
 function posLocationRow(location, users, { pin }) {
@@ -122,7 +123,7 @@ function posLocation(view) {
 }
 
 /** DELETE /locations/:id (UUID or location number) — soft delete of a branch (store admin). */
-export const deleteLocation = asyncHandler(async (req, res) => {
+export const deleteLocation = softDelete("location", async (req, res) => {
   const id = /^\d+$/.test(String(req.params.id))
     ? await uuidOfNumber(Location, "location_id_int", req.storeId, req.params.id, "Location")
     : req.params.id

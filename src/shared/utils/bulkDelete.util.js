@@ -1,6 +1,7 @@
 import { asyncHandler } from "./asyncHandler.js"
 import { AppError } from "../errors/AppError.js"
 import { extractBulkItems, runBulk } from "./bulk.util.js"
+import { captureReply } from "./captureReply.util.js"
 
 /*
  * DELETE /<resource>/bulk — the bulk form of a resource's own delete (as POST / PATCH /bulk):
@@ -11,39 +12,18 @@ import { extractBulkItems, runBulk } from "./bulk.util.js"
  */
 
 /** Runs a single-delete handler once with :id = item.id and the item as its body; resolves with its reply data. */
-function callOnce(handler, req, item) {
-  return new Promise((resolve, reject) => {
-    // The item's own request: everything of the bulk request (user, store, auth…) with this id and body.
-    const one = Object.create(req)
-    one.params = { ...req.params, id: String(item.id) }
-    one.body = item
-    let status = 200
-    const res = {
-      status(code) {
-        status = code
-        return res
-      },
-      json(payload) {
-        if (status >= 400 || payload?.success === false) {
-          reject(Object.assign(new Error(payload?.message || "Failed"), { statusCode: status >= 400 ? status : 400 }))
-        } else {
-          resolve(payload?.data ?? payload ?? null)
-        }
-        return res
-      },
-      send(payload) {
-        return res.json(payload)
-      },
-      set() {
-        return res
-      },
-      setHeader() {},
-      end() {
-        resolve(null)
-      },
-    }
-    Promise.resolve(handler(one, res, (err) => (err ? reject(err) : resolve(null)))).catch(reject)
-  })
+async function callOnce(handler, req, item) {
+  // The item's own request: everything of the bulk request (user, store, auth…) with this id and body.
+  const one = Object.create(req)
+  one.params = { ...req.params, id: String(item.id) }
+  one.body = item
+  // What the whole request says about itself (staffId, device_uid).
+  one.bulkBody = req.body
+  const { status, payload } = await captureReply(handler, one)
+  if (status >= 400 || payload?.success === false) {
+    throw Object.assign(new Error(payload?.message || "Failed"), { statusCode: status >= 400 ? status : 400 })
+  }
+  return payload?.data ?? payload ?? null
 }
 
 /** The id of an item: { id } (or a plain number / UUID). */

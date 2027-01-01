@@ -22,6 +22,9 @@ export function changesBy(by) {
   if (current) current.by = by
 }
 
+/** Who the current request acts for: the staff member it names (changesBy), else the actor. */
+export const actingUserId = (actor) => storage.getStore()?.by?.user_id || actor.id
+
 /** The current request's origin: { deviceId (a POS token's device UUID), actorId }, or nulls. */
 export function currentOrigin() {
   const req = storage.getStore()?.req

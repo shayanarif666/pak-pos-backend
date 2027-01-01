@@ -16,6 +16,7 @@ import * as staffService from "./staff.service.js"
 import * as posHistory from "../pos/posHistory.service.js"
 import { Refs } from "../pos/posResponses.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 export const list = asyncHandler(async (req, res) => {
   if (posShape(req)) return posHistory.sendPage(res, await posHistory.staff(req))
@@ -158,7 +159,7 @@ export const patchBulkPassword = bulkStaffUpdate(
 )
 
 /** DELETE /staff/:id — soft delete (the row and history stay). */
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("staff", async (req, res) => {
   const data = await staffService.deleteStaff(req.user, req.params.id)
   return apiResponse(res, 200, "Staff deleted", data)
 })

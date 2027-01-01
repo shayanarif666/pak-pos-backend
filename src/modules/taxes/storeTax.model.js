@@ -23,10 +23,14 @@ export const StoreTax = sequelize.define(
     product_scope: { type: DataTypes.ENUM(...SUPPLIER_LOCATION_SCOPE), allowNull: false, defaultValue: "all" },
     is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     created_by: uuidCol(true),
+    deleted_at: { type: DataTypes.DATE, allowNull: true },
   },
   {
     ...modelOptions,
     tableName: "store_taxes",
+    // Soft delete: destroy() sets deleted_at and every query leaves the row out.
+    paranoid: true,
+    deletedAt: "deleted_at",
     indexes: [{ unique: true, fields: ["store_id", "tax_number"] }],
   }
 )

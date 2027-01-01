@@ -7,6 +7,7 @@ import { StoreTax } from "./storeTax.model.js"
 import { parseCreateTax, parsePatchTax } from "./tax.validation.js"
 import * as taxService from "./tax.service.js"
 import { posShape } from "../../shared/utils/posShape.js"
+import { softDelete } from "../trash/softDelete.js"
 
 export const list = asyncHandler(async (req, res) => {
   return apiResponse(res, 200, "OK", await taxService.listTaxes(req.storeId, req.query))
@@ -52,6 +53,6 @@ export const patchBulk = bulkTaxUpdate(parsePatchTax, "Taxes Updated")
 /** PATCH /taxes/bulk/status — { id, is_active }. */
 export const patchBulkStatus = bulkTaxUpdate((fields) => ({ is_active: requireBoolean(fields, "is_active") }), "Tax Status Updated")
 
-export const remove = asyncHandler(async (req, res) => {
+export const remove = softDelete("tax", async (req, res) => {
   return apiResponse(res, 200, "Tax Deleted", await taxService.deleteTax(req.storeId, req.params.id))
 })
