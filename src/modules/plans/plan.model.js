@@ -3,6 +3,16 @@ import { sequelize } from "../../db/sequelize.js"
 import { modelOptions, uuidPk } from "../../db/columnTypes.js"
 import { REPORTING_LEVEL } from "../../db/enums.js"
 
+/** A price column, read as a number (the driver gives a DECIMAL as text). */
+const price = (column) => ({
+  type: DataTypes.DECIMAL(12, 2),
+  allowNull: false,
+  get() {
+    const value = this.getDataValue(column)
+    return value == null ? value : Number(value)
+  },
+})
+
 export const Plan = sequelize.define(
   "Plan",
   {
@@ -13,8 +23,8 @@ export const Plan = sequelize.define(
     code: { type: DataTypes.STRING(64), allowNull: false, unique: true },
     name: { type: DataTypes.STRING(255), allowNull: false },
     // The price of a month, and of a year.
-    price_pkr: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
-    yearly_price_pkr: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    price_pkr: price("price_pkr"),
+    yearly_price_pkr: price("yearly_price_pkr"),
     max_devices: { type: DataTypes.INTEGER, allowNull: false },
     max_locations: { type: DataTypes.INTEGER, allowNull: false },
     // null = no limit on staff accounts.

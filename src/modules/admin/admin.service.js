@@ -312,6 +312,8 @@ export async function registerStore(input, superadmin) {
         id: plan.id,
         code: plan.code,
         name: plan.name,
+        price_pkr: plan.price_pkr,
+        yearly_price_pkr: plan.yearly_price_pkr,
         max_devices: plan.max_devices,
         max_locations: plan.max_locations,
       },
@@ -337,7 +339,7 @@ export async function listStores(query = {}) {
     where,
     ...(paged ? { limit, offset } : {}),
     include: [
-      { model: Plan, attributes: ["id", "code", "name", "price_pkr"] },
+      { model: Plan, attributes: ["id", "code", "name", "price_pkr", "yearly_price_pkr"] },
       {
         model: StoreLicense,
         separate: true,
@@ -357,6 +359,7 @@ export async function listStores(query = {}) {
           code: store.Plan.code,
           name: store.Plan.name,
           price_pkr: store.Plan.price_pkr,
+          yearly_price_pkr: store.Plan.yearly_price_pkr,
         }
       : null,
     license: store.StoreLicenses?.[0]

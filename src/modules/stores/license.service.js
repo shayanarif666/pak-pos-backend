@@ -345,6 +345,9 @@ export async function activateLicenseKey(input, meta = {}) {
   })
 }
 
+// What the dashboard is told of a license's plan.
+const LICENSE_PLAN = ["id", "code", "name", "max_devices", "price_pkr", "yearly_price_pkr"]
+
 const LICENSE_STATUS_RANK = { active: 0, trial: 0, pending: 1, suspended: 2, expired: 3, revoked: 4 }
 
 /** The license the store is actually running on: active first, then pending, newest expiry. */
@@ -353,7 +356,7 @@ export async function getCurrentLicense(storeId) {
     where: { store_id: storeId },
     include: [
       { model: PosDevice, as: "device" },
-      { model: Plan, attributes: ["id", "code", "name", "max_devices"] },
+      { model: Plan, attributes: LICENSE_PLAN },
     ],
   })
   if (!rows.length) throw new NotFoundError("License not found")
@@ -416,7 +419,7 @@ export async function listStoreLicenses(storeId) {
     where: { store_id: storeId },
     include: [
       { model: PosDevice, as: "device" },
-      { model: Plan, attributes: ["id", "code", "name", "max_devices"] },
+      { model: Plan, attributes: LICENSE_PLAN },
     ],
     order: [["created_at", "DESC"]],
   })
@@ -435,7 +438,7 @@ export async function getStoreLicense(storeId, id) {
     where: { id, store_id: storeId },
     include: [
       { model: PosDevice, as: "device" },
-      { model: Plan, attributes: ["id", "code", "name", "max_devices"] },
+      { model: Plan, attributes: LICENSE_PLAN },
     ],
   })
   if (!license) throw new NotFoundError("License not found")
@@ -464,7 +467,7 @@ export async function getLicenseByLocation(storeId, locationId, actor) {
     where: { store_id: storeId },
     include: [
       { model: PosDevice, as: "device" },
-      { model: Plan, attributes: ["id", "code", "name", "max_devices"] },
+      { model: Plan, attributes: LICENSE_PLAN },
     ],
     order: [["updated_at", "DESC"]],
   })
@@ -491,7 +494,7 @@ export async function listAllLicenses() {
   const rows = await StoreLicense.findAll({
     include: [
       { model: Store, attributes: ["id", "name", "slug"] },
-      { model: Plan, attributes: ["id", "code", "name", "max_devices"] },
+      { model: Plan, attributes: LICENSE_PLAN },
       { model: PosDevice, as: "device" },
     ],
     order: [["created_at", "DESC"]],
@@ -511,7 +514,7 @@ export async function getAdminLicense(id) {
   const license = await StoreLicense.findByPk(id, {
     include: [
       { model: Store, attributes: ["id", "name", "slug"] },
-      { model: Plan, attributes: ["id", "code", "name", "max_devices"] },
+      { model: Plan, attributes: LICENSE_PLAN },
       { model: PosDevice, as: "device" },
     ],
   })
@@ -587,7 +590,7 @@ async function adminLicenseView(license, transaction) {
   const [store, plan] = await Promise.all([
     Store.findByPk(license.store_id, { attributes: ["id", "name", "slug"], transaction }),
     Plan.findByPk(license.plan_id, {
-      attributes: ["id", "code", "name", "max_devices", "max_locations", "price_pkr"],
+      attributes: [...LICENSE_PLAN, "max_locations"],
       transaction,
     }),
   ])
