@@ -1,5 +1,4 @@
 import { AppError } from "../../shared/errors/AppError.js"
-import { PLAN_TYPE } from "../../db/enums.js"
 
 function requireString(body, key, { max = 255 } = {}) {
   const value = body[key]
@@ -22,17 +21,6 @@ function requireCode(body) {
     )
   }
   return code
-}
-
-function requireType(body, { optional = false } = {}) {
-  if (body.type === undefined || body.type === null || body.type === "") {
-    return optional ? undefined : "monthly"
-  }
-  const type = String(body.type)
-  if (!PLAN_TYPE.includes(type)) {
-    throw new AppError("type must be monthly or yearly", 400)
-  }
-  return type
 }
 
 function requireNumber(body, key, { min = 0, integer = false } = {}) {
@@ -129,9 +117,9 @@ function parsePlanFeatureColumns(body) {
 export function parseCreatePlan(body) {
   const fields = {
     code: requireCode(body),
-    type: requireType(body),
     name: requireString(body, "name"),
     price_pkr: requireNumber(body, "price_pkr", { min: 0 }),
+    yearly_price_pkr: requireNumber(body, "yearly_price_pkr", { min: 0 }),
     max_devices: requireNumber(body, "max_devices", { min: 1, integer: true }),
     max_locations: requireNumber(body, "max_locations", { min: 1, integer: true }),
     features: parseFeatures(body.features) ?? [],
@@ -145,10 +133,10 @@ export function parseCreatePlan(body) {
 export function parsePatchPlan(body) {
   const fields = {}
   if (body.name !== undefined) fields.name = requireString(body, "name")
-  const type = requireType(body, { optional: true })
-  if (type !== undefined) fields.type = type
   const price = optionalNumber(body, "price_pkr", { min: 0 })
   if (price !== undefined) fields.price_pkr = price
+  const yearly = optionalNumber(body, "yearly_price_pkr", { min: 0 })
+  if (yearly !== undefined) fields.yearly_price_pkr = yearly
   const devices = optionalNumber(body, "max_devices", { min: 1, integer: true })
   if (devices !== undefined) fields.max_devices = devices
   const locations = optionalNumber(body, "max_locations", { min: 1, integer: true })

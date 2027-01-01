@@ -5,18 +5,18 @@ import { nextPlanNumber } from "../../shared/utils/counter.util.js"
 const PLANS = [
   {
     code: "package_1",
-    type: "monthly",
     name: "Package 1",
     price_pkr: 2500,
+    yearly_price_pkr: 25000,
     max_devices: 1,
     max_locations: 1,
     features: ["1 POS device", "1 location", "Basic sales reports"],
   },
   {
     code: "package_2",
-    type: "monthly",
     name: "Package 2",
     price_pkr: 4000,
+    yearly_price_pkr: 40000,
     max_devices: 3,
     max_locations: 1,
     features: [
@@ -31,9 +31,9 @@ const PLANS = [
   },
   {
     code: "package_3",
-    type: "monthly",
     name: "Package 3",
     price_pkr: 8000,
+    yearly_price_pkr: 80000,
     max_devices: 10,
     max_locations: 99,
     features: [

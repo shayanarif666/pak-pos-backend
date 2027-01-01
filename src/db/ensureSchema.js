@@ -66,6 +66,7 @@ import * as taxMethodValues from "./migrations/20261230120000-tax-method-values.
 import * as auditLoginFailed from "./migrations/20261230130000-audit-login-failed.js"
 import * as traceFields from "./migrations/20261231120000-trace-fields.js"
 import * as deletedItems from "./migrations/20270101120000-deleted-items.js"
+import * as planYearlyPrice from "./migrations/20270102120000-plan-yearly-price.js"
 
 // Migrations the running code cannot work without (e.g. users.token_version is read on every
 // authenticated request). Each one checks before it changes anything, so running it on a
@@ -199,6 +200,8 @@ const REQUIRED = [
   traceFields,
   // Recently Deleted: deleted_items, and the soft delete of categories and store taxes.
   deletedItems,
+  // plans.yearly_price_pkr next to the monthly price, in place of plans.type.
+  planYearlyPrice,
 ]
 
 export async function ensureSchema() {

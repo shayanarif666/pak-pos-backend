@@ -48,9 +48,9 @@ export function publicPlan(plan) {
   return {
     id: json.id,
     code: json.code,
-    type: json.type || "monthly",
     name: json.name,
     price_pkr: Number(json.price_pkr),
+    yearly_price_pkr: Number(json.yearly_price_pkr),
     max_devices: json.max_devices,
     max_locations: json.max_locations,
     max_users: json.max_users ?? null,

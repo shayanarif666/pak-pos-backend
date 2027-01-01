@@ -1,7 +1,7 @@
 import { DataTypes } from "sequelize"
 import { sequelize } from "../../db/sequelize.js"
 import { modelOptions, uuidPk } from "../../db/columnTypes.js"
-import { PLAN_TYPE, REPORTING_LEVEL } from "../../db/enums.js"
+import { REPORTING_LEVEL } from "../../db/enums.js"
 
 export const Plan = sequelize.define(
   "Plan",
@@ -11,13 +11,10 @@ export const Plan = sequelize.define(
     // that shouldn't expose the internal UUID. DB auto-increments it; never set on create.
     plan_number: { type: DataTypes.INTEGER, allowNull: false, unique: true },
     code: { type: DataTypes.STRING(64), allowNull: false, unique: true },
-    type: {
-      type: DataTypes.ENUM(...PLAN_TYPE),
-      allowNull: false,
-      defaultValue: "monthly",
-    },
     name: { type: DataTypes.STRING(255), allowNull: false },
+    // The price of a month, and of a year.
     price_pkr: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
+    yearly_price_pkr: { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     max_devices: { type: DataTypes.INTEGER, allowNull: false },
     max_locations: { type: DataTypes.INTEGER, allowNull: false },
     // null = no limit on staff accounts.

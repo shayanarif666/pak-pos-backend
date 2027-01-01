@@ -1,4 +1,3 @@
-export const PLAN_TYPE = ["monthly", "yearly"]
 export const BUSINESS_TYPE = [
   "grocery",
   "boutique",
